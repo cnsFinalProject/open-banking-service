@@ -1,1 +1,3 @@
-spring.application.name=open-banking-service
+spring:
+  application:
+    name: open-banking-service
