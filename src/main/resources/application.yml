@@ -7,3 +7,7 @@ spring:
       connection-init-sql: SET time_zone = '+00:00'
   jpa:
     open-in-view: false
+
+openbanking:
+  # trade → 모의 오픈뱅킹 호출 키(X-API-Key). 비어 있으면 상태 확인 주소(/actuator/health · liveness · readiness)는 빼고 모든 요청을 거절한다. 값은 실행 환경에서만 준다
+  api-key: ${MOCK_OPENBANKING_API_KEY:}
