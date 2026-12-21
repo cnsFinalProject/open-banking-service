@@ -11,3 +11,22 @@ spring:
 openbanking:
   # trade → 모의 오픈뱅킹 호출 키(X-API-Key). 비어 있으면 상태 확인 주소(/actuator/health · liveness · readiness)는 빼고 모든 요청을 거절한다. 값은 실행 환경에서만 준다
   api-key: ${MOCK_OPENBANKING_API_KEY:}
+  # 등록 계좌번호 암호화(AES-256-GCM) · 지문(HMAC-SHA256) 키. 각각 base64로 32바이트. 값은 실행 환경에서만 준다
+  account:
+    enc-key: ${MOCK_OPENBANKING_ACCOUNT_ENC_KEY:}
+    hash-key: ${MOCK_OPENBANKING_ACCOUNT_HASH_KEY:}
+  # 시드(local · dev 프로필에서만 쓴다). 표가 비어 있는데 값이 비면 서버 시작을 멈춘다
+  seed:
+    # 은행 상태 표(tb_bank_stts_m.srvr_addr)에 넣을 모의 은행 A · B 주소
+    bank-a-url: ${MOCK_BANK_A_URL:}
+    bank-b-url: ${MOCK_BANK_B_URL:}
+    # 사람 1~8번 이름(오픈뱅킹 사용자 이름 · 예금주). 실명이라 저장소에 쓰지 않는다
+    names:
+      - ${SEED_NAME_01:}
+      - ${SEED_NAME_02:}
+      - ${SEED_NAME_03:}
+      - ${SEED_NAME_04:}
+      - ${SEED_NAME_05:}
+      - ${SEED_NAME_06:}
+      - ${SEED_NAME_07:}
+      - ${SEED_NAME_08:}
