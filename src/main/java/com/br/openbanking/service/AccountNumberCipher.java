@@ -61,7 +61,7 @@ public class AccountNumberCipher {
 		}
 	}
 
-	// TODO(결정필요): 지문에 넣는 계좌번호 모양. 지금은 하이픈을 포함한 번호 그대로(가안)
+	// 지문에는 은행 계좌번호 모양 그대로(하이픈 포함) 넣는다. 모양을 바꾸면 같은 계좌의 지문이 달라져 중복 등록을 못 막는다
 	public String hash(String accountNum) {
 		try {
 			Mac mac = Mac.getInstance("HmacSHA256");
