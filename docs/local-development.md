@@ -17,7 +17,7 @@
    - IntelliJ: 실행 설정의 Active profiles에 `local`, Environment variables에 `LOCAL_DB_PASSWORD=<값>;MOCK_OPENBANKING_API_KEY=<키>`
    - 명령줄: `$env:LOCAL_DB_PASSWORD='<값>'; $env:MOCK_OPENBANKING_API_KEY='<키>'; .\gradlew.bat bootRun --args='--spring.profiles.active=local'`
    - `MOCK_OPENBANKING_API_KEY`는 영문 · 숫자로 된 키를 쓴다(예: `openssl rand -hex 32`). trade가 보내는 키(`OPENBANKING_API_KEY`)와 값이 같아야 하고, 없거나 공백뿐이면 상태 확인 주소(`/actuator/health` · `liveness` · `readiness`) 말고는 모두 401이다.
-   - 표가 비어 있으면 켜질 때 시드를 넣으므로 아래 값도 같은 방법으로 준다. 하나라도 비면 빠진 환경 변수 이름을 알리고 서버가 뜨지 않는다. 이미 시드가 있으면 없어도 뜬다.
+   - 표가 비어 있으면 켜질 때 시드를 넣으므로 아래 값도 같은 방법으로 준다. 하나라도 비면 빠진 환경 변수 이름을 알리고 서버가 뜨지 않는다. 이미 시드가 있으면 없어도 뜨지만, 계좌번호 키 두 개가 없거나 시드를 넣을 때와 다르면 사용자정보조회(`/v2.0/user/me`)가 500이다.
      - `MOCK_OPENBANKING_ACCOUNT_ENC_KEY` · `MOCK_OPENBANKING_ACCOUNT_HASH_KEY`: 등록 계좌번호 암호화 · 지문 키. 각각 base64로 32바이트(예: `openssl rand -base64 32`)
      - `MOCK_BANK_A_URL` · `MOCK_BANK_B_URL`: 모의 은행 A · B 주소
      - `SEED_NAME_01` ~ `SEED_NAME_08`: 사람 1~8번 이름. 모의 은행 A · B에 주는 값과 같아야 하고, 본인인증 이름과 글자까지 같아야 한다
