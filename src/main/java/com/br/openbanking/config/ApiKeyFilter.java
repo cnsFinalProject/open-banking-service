@@ -37,7 +37,8 @@ public class ApiKeyFilter extends OncePerRequestFilter {
 			log.warn("X-API-Key 설정이 비어 있어 상태 확인 주소(/actuator/health · liveness · readiness)는 빼고 모든 요청을 거절한다");
 			this.expectedHash = null;
 		} else {
-			this.expectedHash = sha256(apiKey);
+			// 환경 변수에 키를 넣을 때 끝에 줄바꿈 · 공백이 섞여도 맞는 키가 거절되지 않게 한다
+			this.expectedHash = sha256(apiKey.strip());
 		}
 	}
 

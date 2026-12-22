@@ -29,6 +29,18 @@ class ApiKeyFilterTests {
 	}
 
 	@Test
+	@DisplayName("설정한 키 앞뒤에 줄바꿈이나 공백이 섞여도 맞는 키는 통과한다")
+	void 설정_키의_앞뒤_공백은_무시한다() throws Exception {
+		for (String configured : new String[] {KEY + "\n", KEY + "\r\n", KEY + " ", " " + KEY}) {
+			MockFilterChain chain = new MockFilterChain();
+			MockHttpServletResponse response = run(new ApiKeyFilter(configured), request("/v2.0/user/me", KEY), chain);
+
+			assertThat(response.getStatus()).isEqualTo(200);
+			assertThat(chain.getRequest()).isNotNull();
+		}
+	}
+
+	@Test
 	@DisplayName("키 헤더가 없으면 401이고 다음으로 넘기지 않는다")
 	void 키가_없으면_401() throws Exception {
 		MockFilterChain chain = new MockFilterChain();
