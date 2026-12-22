@@ -78,7 +78,8 @@ public class SeedService implements ApplicationRunner {
 				BANK_B, "모의은행 B", seed.bankBUrl());
 
 		for (int n = 1; n <= PEOPLE; n++) {
-			String name = seed.names().get(n - 1);
+			// 환경 변수 앞뒤에 줄바꿈 · 공백이 섞여도 본인인증 이름과 글자 그대로 맞게 한다
+			String name = seed.names().get(n - 1).strip();
 			String userSeqNo = userSeqNo(n);
 			String account = mainAccountNum(n);
 			jdbc.update("insert into tb_opbk_user_m (opbk_user_no, sncn_cd, cust_id, user_nm) values (?, ?, ?, ?)",
