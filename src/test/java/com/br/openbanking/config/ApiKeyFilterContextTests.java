@@ -13,7 +13,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.test.web.servlet.MockMvc;
 
 // 환경 변수 MOCK_OPENBANKING_API_KEY로 키를 주고 띄우면 등록된 필터가 그 키로만 통과시키는지 본다
-// 테스트 속성은 환경 변수와 같은 이름이라 application.yml의 ${MOCK_OPENBANKING_API_KEY:} 연결을 그대로 거친다
+// 테스트 속성은 환경 변수와 같은 이름이라 application.yaml의 ${MOCK_OPENBANKING_API_KEY:} 연결을 그대로 거친다
 @Import(TestcontainersConfiguration.class)
 @SpringBootTest(properties = "MOCK_OPENBANKING_API_KEY=" + ApiKeyFilterContextTests.KEY)
 @AutoConfigureMockMvc
