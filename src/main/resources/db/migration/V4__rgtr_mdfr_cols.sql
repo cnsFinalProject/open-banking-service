@@ -7,29 +7,29 @@
 ALTER TABLE tb_bank_stts_m
   ADD COLUMN frst_rgtr_id VARCHAR(50) NOT NULL DEFAULT 'SVC:open-banking-service' COMMENT '최초등록자아이디' AFTER chck_end_dt,
   ADD COLUMN last_mdfr_id VARCHAR(50) NOT NULL DEFAULT 'SVC:open-banking-service' COMMENT '최종수정자아이디' AFTER crt_dt,
-  ADD CONSTRAINT ck_bank_stts_rgtr CHECK (frst_rgtr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)$' AND last_mdfr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)$');
+  ADD CONSTRAINT ck_bank_stts_rgtr CHECK (frst_rgtr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)\\z' AND last_mdfr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)\\z');
 
 ALTER TABLE tb_opbk_user_m
   ADD COLUMN frst_rgtr_id VARCHAR(50) NOT NULL DEFAULT 'SVC:open-banking-service' COMMENT '최초등록자아이디' AFTER user_nm,
   ADD COLUMN last_mdfr_id VARCHAR(50) NOT NULL DEFAULT 'SVC:open-banking-service' COMMENT '최종수정자아이디' AFTER crt_dt,
-  ADD CONSTRAINT ck_opbk_user_rgtr CHECK (frst_rgtr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)$' AND last_mdfr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)$');
+  ADD CONSTRAINT ck_opbk_user_rgtr CHECK (frst_rgtr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)\\z' AND last_mdfr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)\\z');
 
 ALTER TABLE tb_fntc_bacnt_m
   ADD COLUMN frst_rgtr_id VARCHAR(50) NOT NULL DEFAULT 'SVC:open-banking-service' COMMENT '최초등록자아이디' AFTER stts_cd,
   ADD COLUMN last_mdfr_id VARCHAR(50) NOT NULL DEFAULT 'SVC:open-banking-service' COMMENT '최종수정자아이디' AFTER crt_dt,
-  ADD CONSTRAINT ck_fntc_bacnt_rgtr CHECK (frst_rgtr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)$' AND last_mdfr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)$');
+  ADD CONSTRAINT ck_fntc_bacnt_rgtr CHECK (frst_rgtr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)\\z' AND last_mdfr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)\\z');
 
 ALTER TABLE tb_opbk_dlng_t
   ADD COLUMN frst_rgtr_id VARCHAR(50) NOT NULL DEFAULT 'SVC:open-banking-service' COMMENT '최초등록자아이디' AFTER bank_rspns_cd,
   ADD COLUMN last_mdfr_id VARCHAR(50) NOT NULL DEFAULT 'SVC:open-banking-service' COMMENT '최종수정자아이디' AFTER crt_dt,
-  ADD CONSTRAINT ck_opbk_dlng_rgtr CHECK (frst_rgtr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)$' AND last_mdfr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)$');
+  ADD CONSTRAINT ck_opbk_dlng_rgtr CHECK (frst_rgtr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)\\z' AND last_mdfr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)\\z');
 
 ALTER TABLE tb_issu_tkn_t
   ADD COLUMN frst_rgtr_id VARCHAR(50) NOT NULL DEFAULT 'SVC:open-banking-service' COMMENT '최초등록자아이디' AFTER issu_dt,
   ADD COLUMN last_mdfr_id VARCHAR(50) NOT NULL DEFAULT 'SVC:open-banking-service' COMMENT '최종수정자아이디' AFTER crt_dt,
-  ADD CONSTRAINT ck_issu_tkn_rgtr CHECK (frst_rgtr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)$' AND last_mdfr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)$');
+  ADD CONSTRAINT ck_issu_tkn_rgtr CHECK (frst_rgtr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)\\z' AND last_mdfr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)\\z');
 
 ALTER TABLE tb_sncn_cd_t
   ADD COLUMN frst_rgtr_id VARCHAR(50) NOT NULL DEFAULT 'SVC:open-banking-service' COMMENT '최초등록자아이디' AFTER use_dt,
   ADD COLUMN last_mdfr_id VARCHAR(50) NOT NULL DEFAULT 'SVC:open-banking-service' COMMENT '최종수정자아이디' AFTER crt_dt,
-  ADD CONSTRAINT ck_sncn_cd_rgtr CHECK (frst_rgtr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)$' AND last_mdfr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)$');
+  ADD CONSTRAINT ck_sncn_cd_rgtr CHECK (frst_rgtr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)\\z' AND last_mdfr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)\\z');
