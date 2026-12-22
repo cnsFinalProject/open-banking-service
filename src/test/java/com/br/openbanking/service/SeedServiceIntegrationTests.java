@@ -13,6 +13,7 @@ import com.br.openbanking.repository.FintechAccountRepository;
 import com.br.openbanking.repository.OpenBankingUserRepository;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -80,9 +81,9 @@ class SeedServiceIntegrationTests {
 	void 사용자_8명() {
 		assertThat(users.count()).isEqualTo(8);
 		for (int n = 1; n <= 8; n++) {
-			OpenBankingUser user = users.findById("11000000%02d".formatted(n)).orElseThrow();
-			assertThat(user.getAuthCode()).isEqualTo("SEEDAUTH%02d".formatted(n));
-			assertThat(user.getCustomerId()).isEqualTo("C%04d".formatted(n));
+			OpenBankingUser user = users.findById(String.format(Locale.ROOT, "11000000%02d", n)).orElseThrow();
+			assertThat(user.getAuthCode()).isEqualTo(String.format(Locale.ROOT, "SEEDAUTH%02d", n));
+			assertThat(user.getCustomerId()).isEqualTo(String.format(Locale.ROOT, "C%04d", n));
 			assertThat(user.getUserName()).isEqualTo(NAMES.get(n - 1));
 		}
 	}
@@ -92,9 +93,9 @@ class SeedServiceIntegrationTests {
 	void 사람마다_주계좌_1개() {
 		assertThat(accounts.count()).isEqualTo(8);
 		for (int n = 1; n <= 8; n++) {
-			String userSeqNo = "11000000%02d".formatted(n);
+			String userSeqNo = String.format(Locale.ROOT, "11000000%02d", n);
 			Integer perUser = jdbc.queryForObject("select count(*) from tb_fntc_bacnt_m where opbk_user_no = ?", Integer.class, userSeqNo);
-			FintechAccount account = accounts.findByFintechUseNum("1202026%017d".formatted(n)).orElseThrow();
+			FintechAccount account = accounts.findByFintechUseNum(String.format(Locale.ROOT, "1202026%017d", n)).orElseThrow();
 
 			assertThat(perUser).isEqualTo(1);
 			assertThat(account.getFintechUseNum()).hasSize(24);
@@ -110,8 +111,8 @@ class SeedServiceIntegrationTests {
 	void 암호문과_지문() {
 		Set<String> hashes = new HashSet<>();
 		for (int n = 1; n <= 8; n++) {
-			String accountNum = "%s-100-%06d".formatted(n % 2 == 1 ? "901" : "902", n);
-			FintechAccount account = accounts.findByFintechUseNum("1202026%017d".formatted(n)).orElseThrow();
+			String accountNum = String.format(Locale.ROOT, "%s-100-%06d", n % 2 == 1 ? "901" : "902", n);
+			FintechAccount account = accounts.findByFintechUseNum(String.format(Locale.ROOT, "1202026%017d", n)).orElseThrow();
 
 			assertThat(cipher.decrypt(account.getAccountNumEncrypted())).isEqualTo(accountNum);
 			assertThat(account.getAccountNumHash()).isEqualTo(cipher.hash(accountNum));
