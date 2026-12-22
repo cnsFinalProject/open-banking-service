@@ -14,8 +14,9 @@
 
 1. infrastructure 저장소 `local` 폴더에서 `docker compose up -d mariadb-openbank`로 모의 오픈뱅킹 DB를 띄운다. 처음이거나 DB 계정이 바뀐 뒤라면 그 폴더 README의 "표가 바뀌었을 때" 절 순서로 볼륨을 다시 만든다.
 2. `local` 프로필과 DB 비밀번호를 주고 실행한다. 비밀번호는 infrastructure `local/.env`의 `LOCAL_DB_PASSWORD` 값이다. DB 포트를 바꿨다면 `LOCAL_OPENBANK_DB_PORT`도 준다(기본 3316).
-   - IntelliJ: 실행 설정의 Active profiles에 `local`, Environment variables에 `LOCAL_DB_PASSWORD=<값>`
-   - 명령줄: `$env:LOCAL_DB_PASSWORD='<값>'; .\gradlew.bat bootRun --args='--spring.profiles.active=local'`
+   - IntelliJ: 실행 설정의 Active profiles에 `local`, Environment variables에 `LOCAL_DB_PASSWORD=<값>;MOCK_OPENBANKING_API_KEY=<키>`
+   - 명령줄: `$env:LOCAL_DB_PASSWORD='<값>'; $env:MOCK_OPENBANKING_API_KEY='<키>'; .\gradlew.bat bootRun --args='--spring.profiles.active=local'`
+   - `MOCK_OPENBANKING_API_KEY`는 빈 값이나 공백만 아니면 아무 문자열이나 되지만 trade가 보내는 키(`NOD_OPENBANKING_API_KEY`)와 값이 같아야 한다. 없거나 공백뿐이면 상태 확인 주소(`/actuator/health` · `liveness` · `readiness`) 말고는 모두 401이다.
 3. 처음 켜면 로그에 `Successfully applied 1 migration`가 나온다. 표는 `openbank_mig` 계정이 만들고, 서비스는 `openbank_app` 계정으로 데이터만 읽고 쓴다.
 
 - Compose 없이 띄우려면 테스트 쪽 `TestOpenBankingServiceApplication`을 실행한다(명령줄 `.\gradlew.bat bootTestRun`). Docker로 임시 MariaDB를 띄워 같은 파일을 올린다.
