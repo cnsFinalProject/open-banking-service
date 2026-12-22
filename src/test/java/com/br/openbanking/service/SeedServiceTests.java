@@ -8,16 +8,22 @@ import static org.mockito.Mockito.when;
 
 import com.br.openbanking.config.SeedProperties;
 import com.br.openbanking.repository.BankRepository;
+import com.br.openbanking.repository.FintechAccountRepository;
+import com.br.openbanking.repository.OpenBankingUserRepository;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 // 시드 설정 검사와 프로필별 빈 등록을 DB 없이 본다
 // 시드는 ApplicationRunner라 여기서 예외가 나면 Spring이 시작을 멈춘다
+@ExtendWith(OutputCaptureExtension.class)
 class SeedServiceTests {
 
 	static final String ENC_KEY = SeedServiceIntegrationTests.ENC_KEY;
@@ -27,9 +33,11 @@ class SeedServiceTests {
 
 	final JdbcTemplate jdbc = mock(JdbcTemplate.class);
 	final BankRepository banks = mock(BankRepository.class);
+	final OpenBankingUserRepository users = mock(OpenBankingUserRepository.class);
+	final FintechAccountRepository accounts = mock(FintechAccountRepository.class);
 
 	SeedService service(String encKey, String hashKey, String aUrl, String bUrl, List<String> names) {
-		return new SeedService(jdbc, banks, new SeedProperties(aUrl, bUrl, names), encKey, hashKey);
+		return new SeedService(jdbc, banks, users, accounts, new SeedProperties(aUrl, bUrl, names), encKey, hashKey);
 	}
 
 	@Test
@@ -87,11 +95,26 @@ class SeedServiceTests {
 	@DisplayName("이미 시드가 있으면 설정이 비어 있어도 멈추지 않고 건너뛴다")
 	void 이미_있으면_건너뜀() {
 		when(banks.count()).thenReturn(2L);
+		when(users.count()).thenReturn(8L);
+		when(accounts.count()).thenReturn(8L);
 		SeedService service = service("", "", "", "", List.of());
 
 		service.run(null);
 
 		verifyNoInteractions(jdbc);
+	}
+
+	@Test
+	@DisplayName("사용자 표에만 데이터가 있으면 아무것도 넣지 않고 멈추지도 않으며, 표 이름과 건수를 경고로 남긴다")
+	void 일부만_있으면_경고만(CapturedOutput output) {
+		when(users.count()).thenReturn(3L);
+		SeedService service = service(ENC_KEY, HASH_KEY, A_URL, B_URL, SeedServiceIntegrationTests.NAMES);
+
+		service.run(null);
+
+		verifyNoInteractions(jdbc);
+		assertThat(output).contains("WARN", "일부 표만 데이터가 있어 시드를 넣지 않았다",
+				"tb_bank_stts_m 0건", "tb_opbk_user_m 3건", "tb_fntc_bacnt_m 0건");
 	}
 
 	@Test
@@ -113,6 +136,8 @@ class SeedServiceTests {
 	final ApplicationContextRunner contexts = new ApplicationContextRunner()
 			.withBean(JdbcTemplate.class, () -> mock(JdbcTemplate.class))
 			.withBean(BankRepository.class, () -> mock(BankRepository.class))
+			.withBean(OpenBankingUserRepository.class, () -> mock(OpenBankingUserRepository.class))
+			.withBean(FintechAccountRepository.class, () -> mock(FintechAccountRepository.class))
 			.withUserConfiguration(SeedService.class);
 
 	@Test

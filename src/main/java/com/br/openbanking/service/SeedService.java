@@ -2,6 +2,8 @@ package com.br.openbanking.service;
 
 import com.br.openbanking.config.SeedProperties;
 import com.br.openbanking.repository.BankRepository;
+import com.br.openbanking.repository.FintechAccountRepository;
+import com.br.openbanking.repository.OpenBankingUserRepository;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -16,7 +18,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 // 앱이 시작할 때 시드(팀원 8명 기준)를 넣는다. local · dev 프로필에만 있고, 그 밖의 프로필에서는 이 빈이 없다
-// 은행 상태 표가 비어 있을 때만 한 트랜잭션으로 넣는다. 이미 있으면 건너뛰어 각자 시험한 데이터가 남는다
+// 은행 상태 · 사용자 · 등록 계좌 표가 모두 비어 있을 때만 한 트랜잭션으로 넣는다. 이미 있으면 건너뛰어 각자 시험한 데이터가 남는다
+// 일부 표만 데이터가 있으면 넣지도 멈추지도 않고 경고만 남긴다
 // 넣을 것: 은행 상태 2줄(901 · 902 OPEN) · 사용자 8명 · 사람마다 주계좌 1개 등록(홀수 번호 은행 A, 짝수 번호 은행 B)
 // 다른 은행 계좌(미등록)는 은행 시드에만 있다. 엔티티에 값을 넣는 생성자가 없어 SQL로 넣는다
 // 이름 · 키 값 · 계좌번호 원문은 로그 · 예외에 남기지 않는다. 설정이 비면 빠진 환경 변수 이름만 알리고 시작을 멈춘다
@@ -32,15 +35,20 @@ public class SeedService implements ApplicationRunner {
 
 	private final JdbcTemplate jdbc;
 	private final BankRepository banks;
+	private final OpenBankingUserRepository users;
+	private final FintechAccountRepository accounts;
 	private final SeedProperties seed;
 	private final String encKey;
 	private final String hashKey;
 
-	public SeedService(JdbcTemplate jdbc, BankRepository banks, SeedProperties seed,
+	public SeedService(JdbcTemplate jdbc, BankRepository banks, OpenBankingUserRepository users,
+			FintechAccountRepository accounts, SeedProperties seed,
 			@Value("${openbanking.account.enc-key:}") String encKey,
 			@Value("${openbanking.account.hash-key:}") String hashKey) {
 		this.jdbc = jdbc;
 		this.banks = banks;
+		this.users = users;
+		this.accounts = accounts;
 		this.seed = seed;
 		this.encKey = encKey;
 		this.hashKey = hashKey;
@@ -50,8 +58,16 @@ public class SeedService implements ApplicationRunner {
 	@Override
 	@Transactional
 	public void run(ApplicationArguments args) {
-		if (banks.count() > 0) {
+		long bankCount = banks.count();
+		long userCount = users.count();
+		long accountCount = accounts.count();
+		if (bankCount > 0 && userCount > 0 && accountCount > 0) {
 			log.info("시드가 이미 있어 건너뛴다");
+			return;
+		}
+		if (bankCount > 0 || userCount > 0 || accountCount > 0) {
+			log.warn("일부 표만 데이터가 있어 시드를 넣지 않았다. 볼륨을 지우거나 초기화가 필요하다:"
+					+ " tb_bank_stts_m {}건 · tb_opbk_user_m {}건 · tb_fntc_bacnt_m {}건", bankCount, userCount, accountCount);
 			return;
 		}
 		AccountNumberCipher cipher = cipher();
