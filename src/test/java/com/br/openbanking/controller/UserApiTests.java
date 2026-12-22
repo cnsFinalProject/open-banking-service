@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.matchesPattern;
 import static org.hamcrest.Matchers.not;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -19,13 +20,14 @@ import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.annotation.Transactional;
 
-// dev 프로필의 시드(가짜 이름 · 가짜 키) 위에서 사용자정보조회를 HTTP로 본다
+// dev 프로필의 시드(가짜 이름 · 가짜 키) 위에서 사용자정보조회와 모의 사용자 찾기를 HTTP로 본다
 // 테스트가 바꾼 줄은 @Transactional로 되돌린다
 @Import(TestcontainersConfiguration.class)
 @ActiveProfiles("dev")
@@ -53,6 +55,11 @@ class UserApiTests {
 
 	ResultActions me(String userSeqNo) throws Exception {
 		return mvc.perform(get("/v2.0/user/me").param("user_seq_no", userSeqNo).header("X-API-Key", KEY));
+	}
+
+	ResultActions lookup(String body) throws Exception {
+		return mvc.perform(post("/mock/users/lookup").header("X-API-Key", KEY)
+				.contentType(MediaType.APPLICATION_JSON).content(body));
 	}
 
 	@Test
@@ -101,15 +108,57 @@ class UserApiTests {
 	}
 
 	@Test
-	@DisplayName("X-API-Key가 없으면 401이다")
+	@DisplayName("X-API-Key가 없으면 두 API 모두 401이다")
 	void 키_없으면_401() throws Exception {
 		mvc.perform(get("/v2.0/user/me").param("user_seq_no", USER_1)).andExpect(status().isUnauthorized());
+		mvc.perform(post("/mock/users/lookup").contentType(MediaType.APPLICATION_JSON)
+				.content("{\"user_name\":\"테스트일\"}")).andExpect(status().isUnauthorized());
 	}
 
 	@Test
-	@DisplayName("user/me를 불러도 이름 · 계좌번호 · 핀테크이용번호가 로그에 남지 않는다")
+	@DisplayName("lookup은 이름이 같은 사용자가 1명이면 A0000과 사용자 번호를 준다")
+	void 한_명이면_번호() throws Exception {
+		lookup("{\"user_name\":\"테스트이\"}").andExpect(status().isOk())
+				.andExpect(jsonPath("$.rsp_code").value("A0000"))
+				.andExpect(jsonPath("$.user_seq_no").value("1100000002"));
+	}
+
+	@Test
+	@DisplayName("lookup은 0명이면(없는 이름 · 빈 이름 · 대소문자나 끝 공백만 다른 이름) 번호 없이 거절한다")
+	void 영_명이면_거절() throws Exception {
+		for (String body : new String[] {"{\"user_name\":\"없는이름\"}", "{\"user_name\":\"\"}", "{}",
+				"{\"user_name\":\"testeight\"}", "{\"user_name\":\"TestEight \"}"}) {
+			lookup(body).andExpect(status().isOk())
+					.andExpect(jsonPath("$.rsp_code").value("A0999"))
+					.andExpect(jsonPath("$.user_seq_no").doesNotExist());
+		}
+	}
+
+	@Test
+	@DisplayName("lookup은 같은 이름이 2명이면 번호 없이 거절한다")
+	void 두_명이면_거절() throws Exception {
+		jdbc.update("insert into tb_opbk_user_m (opbk_user_no, sncn_cd, cust_id, user_nm) values ('1100000099', 'TESTAUTH99', 'C0099', '테스트일')");
+
+		lookup("{\"user_name\":\"테스트일\"}").andExpect(status().isOk())
+				.andExpect(jsonPath("$.rsp_code").value("A0999"))
+				.andExpect(jsonPath("$.user_seq_no").doesNotExist());
+	}
+
+	@Test
+	@DisplayName("lookup에 깨진 JSON을 보내면 400과 일반 문구만 주고 본문 조각은 응답 · 로그에 없다")
+	void 깨진_JSON은_400(CapturedOutput output) throws Exception {
+		lookup("{\"user_name\": BrokenName}").andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.length()").value(1))
+				.andExpect(jsonPath("$.rsp_message").value("요청 본문을 읽을 수 없습니다."));
+
+		assertThat(output).doesNotContain("BrokenName");
+	}
+
+	@Test
+	@DisplayName("두 API를 불러도 이름 · 계좌번호 · 핀테크이용번호가 로그에 남지 않는다")
 	void 로그에_안_남음(CapturedOutput output) throws Exception {
 		me(USER_1);
+		lookup("{\"user_name\":\"테스트일\"}");
 
 		assertThat(output).doesNotContain("테스트일", "901-100-000001", "120202600000000000000001");
 	}

@@ -1,6 +1,7 @@
 package com.br.openbanking.service;
 
 import com.br.openbanking.dto.UserInfoResponse;
+import com.br.openbanking.dto.UserLookupResponse;
 import com.br.openbanking.entity.FintechAccount;
 import com.br.openbanking.entity.FintechAccountStatus;
 import com.br.openbanking.entity.OpenBankingUser;
@@ -61,6 +62,18 @@ public class UserService {
 				.toList();
 		return new UserInfoResponse(apiTranId, apiTranDtm, RSP_OK, "", user.getUserSeqNo(), user.getUserName(),
 				String.valueOf(list.size()), list);
+	}
+
+	@Transactional(readOnly = true)
+	public UserLookupResponse lookup(String userName) {
+		// DB 비교는 대소문자 · 끝 공백을 같게 볼 수 있어 글자까지 같은지 다시 본다
+		List<OpenBankingUser> found = users.findByUserName(userName).stream()
+				.filter(user -> user.getUserName().equals(userName))
+				.toList();
+		if (found.size() != 1) {
+			return new UserLookupResponse(RSP_USER_NOT_FOUND, "사용자를 한 명으로 찾을 수 없습니다.", null);
+		}
+		return new UserLookupResponse(RSP_OK, "", found.getFirst().getUserSeqNo());
 	}
 
 	private UserInfoResponse.Account toResponse(FintechAccount account, AccountNumberCipher cipher) {
