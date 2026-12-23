@@ -17,7 +17,11 @@
    - IntelliJ: 실행 설정의 Active profiles에 `local`, Environment variables에 `LOCAL_DB_PASSWORD=<값>;MOCK_OPENBANKING_API_KEY=<키>`
    - 명령줄: `$env:LOCAL_DB_PASSWORD='<값>'; $env:MOCK_OPENBANKING_API_KEY='<키>'; .\gradlew.bat bootRun --args='--spring.profiles.active=local'`
    - `MOCK_OPENBANKING_API_KEY`는 영문 · 숫자로 된 키를 쓴다(예: `openssl rand -hex 32`). trade가 보내는 키(`OPENBANKING_API_KEY`)와 값이 같아야 하고, 없거나 공백뿐이면 상태 확인 주소(`/actuator/health` · `liveness` · `readiness`) 말고는 모두 401이다.
-3. 처음 켜면 로그에 `Successfully applied 3 migrations`가 나온다. 표는 `openbank_mig` 계정이 만들고, 서비스는 `openbank_app` 계정으로 데이터만 읽고 쓴다.
+   - 표가 비어 있으면 켜질 때 시드를 넣으므로 아래 값도 같은 방법으로 준다. 하나라도 비면 빠진 환경 변수 이름을 알리고 서버가 뜨지 않는다. 이미 시드가 있으면 없어도 뜬다.
+     - `MOCK_OPENBANKING_ACCOUNT_ENC_KEY` · `MOCK_OPENBANKING_ACCOUNT_HASH_KEY`: 등록 계좌번호 암호화 · 지문 키. 각각 base64로 32바이트(예: `openssl rand -base64 32`)
+     - `MOCK_BANK_A_URL` · `MOCK_BANK_B_URL`: 모의 은행 A · B 주소
+     - `SEED_NAME_01` ~ `SEED_NAME_08`: 사람 1~8번 이름. 모의 은행 A · B에 주는 값과 같아야 하고, 본인인증 이름과 글자까지 같아야 한다
+3. 처음 켜면 로그에 `Successfully applied 4 migrations`가 나온다. 표는 `openbank_mig` 계정이 만들고, 서비스는 `openbank_app` 계정으로 데이터만 읽고 쓴다.
 
 - Compose 없이 띄우려면 테스트 쪽 `TestOpenBankingServiceApplication`을 실행한다(명령줄 `.\gradlew.bat bootTestRun`). Docker로 임시 MariaDB를 띄워 같은 파일을 올린다.
 - migration 파일은 DB 담당이 원본 스키마에서 만든다. develop에 들어간 파일은 고치지 않는다(이미 올린 DB가 체크섬이 달라 뜨지 않는다). 표를 바꿔야 하면 DB 담당에게 요청하고, 바뀐 부분은 `V2__설명.sql`처럼 새 번호 파일로 더한다.

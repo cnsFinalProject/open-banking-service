@@ -32,11 +32,11 @@ public class FintechAccount {
 	@Column(name = "bank_cd", nullable = false, columnDefinition = "char(3)")
 	private String bankCodeStd;
 
-	// 계좌번호 암호문. 암호화 방식은 시드 이슈에서 정한다
+	// 계좌번호 암호문(AES-256-GCM). AccountNumberCipher가 만들고 푼다
 	@Column(name = "bacnt_no_enc", nullable = false, length = 255)
 	private byte[] accountNumEncrypted;
 
-	// 같은 사람이 같은 계좌를 두 번 등록하지 못하게 하는 열쇠(uk_fntc_bacnt_user_bank_bacnt)
+	// 같은 사람이 같은 계좌를 두 번 등록하지 못하게 하는 열쇠(uk_fntc_bacnt_user_bank_bacnt). 계좌번호의 HMAC-SHA256 지문이고 AccountNumberCipher가 만든다
 	@Column(name = "bacnt_no_hash", nullable = false, columnDefinition = "char(64)")
 	private String accountNumHash;
 
