@@ -26,8 +26,8 @@ public class UserService {
 	// TODO(결정필요): 사용자를 찾지 못했을 때의 rsp_code(가안). 부르는 쪽은 A0000만 성공으로 본다
 	static final String RSP_USER_NOT_FOUND = "A0999";
 
-	private static final DateTimeFormatter TRAN_DTM = DateTimeFormatter.ofPattern("yyyyMMddHHmmssSSS", Locale.ROOT);
-	private static final ZoneId KST = ZoneId.of("Asia/Seoul");
+	static final DateTimeFormatter TRAN_DTM = DateTimeFormatter.ofPattern("yyyyMMddHHmmssSSS", Locale.ROOT);
+	static final ZoneId KST = ZoneId.of("Asia/Seoul");
 
 	private final OpenBankingUserRepository users;
 	private final FintechAccountRepository accounts;
