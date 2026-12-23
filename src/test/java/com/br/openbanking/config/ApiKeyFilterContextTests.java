@@ -27,9 +27,9 @@ class ApiKeyFilterContextTests {
 	@Test
 	@DisplayName("MOCK_OPENBANKING_API_KEY로 준 키를 실으면 필터를 지나 컨트롤러까지 간다")
 	void 설정한_키로_통과한다() throws Exception {
-		// 오픈뱅킹 주소는 아직 없어서, 필터를 지나면 404(주소 없음)가 난다
-		mvc.perform(get("/v2.0/user/me").header(ApiKeyFilter.HEADER, KEY))
-				.andExpect(status().isNotFound());
+		// 없는 사용자라도 컨트롤러까지 가면 200(거절 rsp_code)이다
+		mvc.perform(get("/v2.0/user/me").param("user_seq_no", "0000000000").header(ApiKeyFilter.HEADER, KEY))
+				.andExpect(status().isOk());
 	}
 
 	@Test
