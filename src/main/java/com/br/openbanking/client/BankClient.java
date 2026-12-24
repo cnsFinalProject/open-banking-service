@@ -1,10 +1,12 @@
 package com.br.openbanking.client;
 
+import com.br.openbanking.dto.BankAccountListResponse;
 import com.br.openbanking.dto.BankBalanceResponse;
 import com.br.openbanking.entity.Bank;
 import jakarta.annotation.PreDestroy;
 import java.io.IOException;
 import java.time.Duration;
+import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
@@ -78,6 +80,24 @@ public class BankClient {
 	// 예외 문장에 주소(계좌번호)나 본문이 들어갈 수 있어 원래 예외를 붙이지도 남기지도 않는다
 	public Optional<BankBalanceResponse> getBalance(Bank bank, String accountNum) {
 		return get(bank, "/accounts/{no}/balance", accountNum, BankBalanceResponse.class);
+	}
+
+	// 고객의 계좌 목록. 없으면 빈 목록이다. 은행은 없는 고객에도 200을 주므로 404는 주소 설정 오류(500)다
+	public List<BankAccountListResponse.Account> getClientAccounts(Bank bank, String clientId) {
+		List<BankAccountListResponse.Account> items = get(bank, "/clients/{id}/accounts", clientId, BankAccountListResponse.class)
+				.orElseThrow(() -> {
+					log.error("은행 호출 오류 bank={} status=404", bank.getBankCodeStd());
+					return new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR);
+				}).items();
+		if (items == null || items.stream().anyMatch(item -> item == null || isBlank(item.accountNo()) || isBlank(item.holderName()))) {
+			log.warn("은행 계좌 목록에 빠진 칸이 있다 bank={}", bank.getBankCodeStd());
+			throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+		}
+		return items;
+	}
+
+	private static boolean isBlank(String value) {
+		return value == null || value.isBlank();
 	}
 
 	// 404면 비어 있다. 계좌번호 · 고객 ID는 uri 변수로 넘긴다. 지표 uri 태그에 틀만 남는다

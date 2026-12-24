@@ -24,10 +24,13 @@ class MockUserProdProfileTests {
 	MockMvc mvc;
 
 	@Test
-	@DisplayName("운영 프로필에서는 맞는 키로 불러도 /mock/users/lookup이 404다")
+	@DisplayName("운영 프로필에서는 맞는 키로 불러도 /mock/users/lookup · /mock/accounts가 404다")
 	void 운영_프로필은_404() throws Exception {
 		mvc.perform(post("/mock/users/lookup").header("X-API-Key", UserApiTests.KEY)
 				.contentType(MediaType.APPLICATION_JSON).content("{\"user_name\":\"테스트일\"}"))
+				.andExpect(status().isNotFound());
+		mvc.perform(post("/mock/accounts").header("X-API-Key", UserApiTests.KEY)
+				.contentType(MediaType.APPLICATION_JSON).content("{\"user_seq_no\":\"1100000001\",\"bank_code_std\":\"902\"}"))
 				.andExpect(status().isNotFound());
 	}
 

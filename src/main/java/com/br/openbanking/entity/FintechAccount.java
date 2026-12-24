@@ -56,4 +56,9 @@ public class FintechAccount {
 	protected FintechAccount() {
 	}
 
+	// 해지된 계좌를 다시 연결한다. 핀테크이용번호는 그대로다
+	public void reactivate() {
+		this.status = FintechAccountStatus.ACTIVE;
+	}
+
 }
