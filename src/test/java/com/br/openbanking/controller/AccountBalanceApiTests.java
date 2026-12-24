@@ -10,13 +10,18 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.br.openbanking.TestcontainersConfiguration;
 import com.sun.net.httpserver.HttpHandler;
 import com.sun.net.httpserver.HttpServer;
+import com.zaxxer.hikari.HikariDataSource;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import javax.sql.DataSource;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -34,6 +39,7 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 // dev 프로필의 시드(가짜 이름 · 가짜 키) 위에서 가짜 은행 서버를 붙여 잔액조회를 HTTP로 본다
@@ -72,6 +78,9 @@ class AccountBalanceApiTests {
 
 	@Autowired
 	MeterRegistry meters;
+
+	@Autowired
+	DataSource dataSource;
 
 	static HttpServer startBank() {
 		try {
@@ -225,6 +234,83 @@ class AccountBalanceApiTests {
 		// 금액이 빠졌는데 0원으로 답하면 안 된다
 		bankAnswers(200, "{\"accountNo\":\"" + ACCOUNT_1 + "\"}");
 		expectNoBody(503);
+	}
+
+	@Test
+	@DisplayName("은행이 3xx로 답하면 본문이 멀쩡해도 503이고, 리다이렉트 주소로는 요청하지 않는다")
+	void 은행_리다이렉트는_503() throws Exception {
+		HttpHandler ok = answer;
+		for (int status : new int[] {301, 302, 307}) {
+			answer = exchange -> {
+				if (exchange.getRequestURI().getPath().equals("/moved")) {
+					ok.handle(exchange);
+					return;
+				}
+				byte[] body = "{\"balance\":1,\"availableBalance\":1}".getBytes(StandardCharsets.UTF_8);
+				exchange.getResponseHeaders().add("Location", "/moved");
+				exchange.getResponseHeaders().add("Content-Type", "application/json");
+				exchange.sendResponseHeaders(status, body.length);
+				exchange.getResponseBody().write(body);
+				exchange.close();
+			};
+			expectNoBody(503);
+		}
+	}
+
+	@Test
+	@DisplayName("본문이 조금씩 계속 와도 전체 1.5초에 은행 연결을 끊고 503이다")
+	void 느린_본문은_전체_기한에_503() throws Exception {
+		CountDownLatch disconnected = new CountDownLatch(1);
+		answer = exchange -> {
+			exchange.getResponseHeaders().add("Content-Type", "application/json");
+			exchange.sendResponseHeaders(200, 0);
+			// 0.2초마다 한 칸씩 5초 동안 보낸다. 응답 대기 1초에는 걸리지 않는다
+			try (exchange) {
+				for (int i = 0; i < 25; i++) {
+					exchange.getResponseBody().write(' ');
+					exchange.getResponseBody().flush();
+					Thread.sleep(200);
+				}
+			} catch (IOException e) {
+				disconnected.countDown();
+			} catch (InterruptedException e) {
+				Thread.currentThread().interrupt();
+			}
+		};
+		long startedAt = System.nanoTime();
+
+		expectNoBody(503);
+
+		assertThat((System.nanoTime() - startedAt) / 1_000_000).isBetween(1400L, 1900L);
+		assertThat(disconnected.await(2, TimeUnit.SECONDS)).as("은행 쪽에서 연결이 끊긴 것이 보인다").isTrue();
+	}
+
+	@Test
+	@DisplayName("은행 금액이 소수면 잘라 쓰지 않고 503이다")
+	void 소수_금액은_503() throws Exception {
+		bankAnswers(200, "{\"balance\":2.9,\"availableBalance\":2}");
+		expectNoBody(503);
+		bankAnswers(200, "{\"balance\":2,\"availableBalance\":2.9}");
+		expectNoBody(503);
+	}
+
+	// 가짜 은행은 다른 스레드라 스레드별 값인 isActualTransactionActive()는 거기서 늘 false다
+	// 그래서 트랜잭션이 붙잡는 DB 연결이 은행 호출 중에 하나도 없는지 연결 풀로 본다
+	@Test
+	@Transactional(propagation = Propagation.NOT_SUPPORTED)
+	@DisplayName("은행을 부르는 동안 DB 트랜잭션(붙잡은 DB 연결)이 없다")
+	void 은행_호출_중_트랜잭션_없음() throws Exception {
+		HikariDataSource pool = dataSource.unwrap(HikariDataSource.class);
+		AtomicInteger active = new AtomicInteger(-1);
+		HttpHandler ok = answer;
+		answer = exchange -> {
+			active.set(pool.getHikariPoolMXBean().getActiveConnections());
+			ok.handle(exchange);
+		};
+
+		balance().andExpect(jsonPath("$.rsp_code").value("A0000"));
+
+		assertThat(active).hasValue(0);
 	}
 
 	@Test

@@ -111,6 +111,19 @@ class SeedServiceTests {
 	}
 
 	@Test
+	@DisplayName("공백을 떼면 같은 이름이 있으면 겹치는 번호만 알리고 멈추며, 이름 값은 메시지에 없고 아무것도 넣지 않는다")
+	void 이름이_겹치면_실패() {
+		List<String> names = List.of("테스트일", "테스트이", "테스트삼", "테스트사", " 테스트삼 \n", "테스트육", "테스트칠", "테스트팔");
+		SeedService service = service(ENC_KEY, HASH_KEY, A_URL, B_URL, names);
+
+		assertThatThrownBy(() -> service.run(null))
+				.isInstanceOf(IllegalStateException.class)
+				.hasMessageEndingWith("겹치는 환경 변수: SEED_NAME_03 · SEED_NAME_05")
+				.hasMessageNotContaining("테스트");
+		verifyNoInteractions(jdbc);
+	}
+
+	@Test
 	@DisplayName("이미 시드가 있으면 설정이 비어 있어도 멈추지 않고 건너뛴다")
 	void 이미_있으면_건너뜀() {
 		when(banks.count()).thenReturn(2L);

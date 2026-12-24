@@ -71,6 +71,7 @@ public class SeedService implements ApplicationRunner {
 			return;
 		}
 		AccountNumberCipher cipher = cipher();
+		rejectDuplicateNames();
 
 		jdbc.update("insert into tb_bank_stts_m (bank_cd, bank_nm, srvr_addr, stts_cd) values (?, ?, ?, 'OPEN')",
 				BANK_A, "모의은행 A", seed.bankAUrl());
@@ -120,6 +121,21 @@ public class SeedService implements ApplicationRunner {
 		} catch (IllegalArgumentException e) {
 			// 메시지에는 어느 키인지만 있고 값은 없다
 			throw new IllegalStateException("MOCK_OPENBANKING_ACCOUNT_ENC_KEY · MOCK_OPENBANKING_ACCOUNT_HASH_KEY 형식이 맞지 않다: " + e.getMessage());
+		}
+	}
+
+	// 회원과 오픈뱅킹 사용자를 이름으로 잇는다(명세 v0.6.50). 이름이 겹치면 사용자 찾기가 거절되어 가입이 막힌다
+	private void rejectDuplicateNames() {
+		List<String> names = seed.names().stream().limit(PEOPLE).map(String::strip).toList();
+		List<String> duplicates = new ArrayList<>();
+		for (int n = 1; n <= PEOPLE; n++) {
+			int first = names.indexOf(names.get(n - 1)) + 1;
+			if (first < n) {
+				duplicates.add(String.format(Locale.ROOT, "SEED_NAME_%02d · SEED_NAME_%02d", first, n));
+			}
+		}
+		if (!duplicates.isEmpty()) {
+			throw new IllegalStateException("시드 이름이 서로 달라야 한다. 겹치는 환경 변수: " + String.join(", ", duplicates));
 		}
 	}
 
