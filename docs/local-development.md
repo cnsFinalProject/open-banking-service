@@ -25,6 +25,7 @@
        - 지문 키(`HASH_KEY`)는 조회할 때 계산에 쓰지 않아 값이 달라도 조회는 된다. 계좌를 등록할 때(시드 · 모의 계좌 연결) 같은 계좌의 중복 등록을 막는 지문을 만드는 데 쓰므로, 바꾸면 이미 등록된 계좌를 알아보지 못한다.
      - `MOCK_BANK_A_URL` · `MOCK_BANK_B_URL`: 모의 은행 A · B 주소
      - `SEED_NAME_01` ~ `SEED_NAME_08`: 사람 1~8번 이름. 모의 은행 A · B에 주는 값과 같아야 하고, 본인인증 이름과 글자까지 같아야 한다
+       - 이름이 서로 겹치면(앞뒤 공백은 떼고 비교) 겹치는 환경 변수 이름을 알리고 서버가 뜨지 않는다
 3. 처음 켜면 로그에 `Successfully applied 4 migrations`가 나온다. 표는 `openbank_mig` 계정이 만들고, 서비스는 `openbank_app` 계정으로 데이터만 읽고 쓴다.
 
 - Compose 없이 띄우려면 테스트 쪽 `TestOpenBankingServiceApplication`을 실행한다(명령줄 `.\gradlew.bat bootTestRun`). Docker로 임시 MariaDB를 띄워 같은 파일을 올린다.
