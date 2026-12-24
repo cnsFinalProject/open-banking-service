@@ -11,6 +11,9 @@ spring:
 openbanking:
   # trade → 모의 오픈뱅킹 호출 키(X-API-Key). 비어 있으면 상태 확인 주소(/actuator/health · liveness · readiness)는 빼고 모든 요청을 거절한다. 값은 실행 환경에서만 준다
   api-key: ${MOCK_OPENBANKING_API_KEY:}
+  # 모의 오픈뱅킹 → 모의 은행 호출 키(X-API-Key). 은행의 MOCK_BANK_API_KEY와 값이 같아야 한다. 비어 있으면 시작은 되고 은행 호출이 실패한다
+  bank:
+    api-key: ${MOCK_BANK_API_KEY:}
   # 등록 계좌번호 암호화(AES-256-GCM) · 지문(HMAC-SHA256) 키. 각각 base64로 32바이트. 값은 실행 환경에서만 준다
   account:
     enc-key: ${MOCK_OPENBANKING_ACCOUNT_ENC_KEY:}
