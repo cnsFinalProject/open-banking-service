@@ -15,6 +15,8 @@ public interface FintechAccountRepository extends JpaRepository<FintechAccount, 
 
 	List<FintechAccount> findByUserSeqNoAndStatusOrderById(String userSeqNo, FintechAccountStatus status);
 
+	Optional<FintechAccount> findFirstByUserSeqNoAndBankCodeStdAndStatusOrderById(String userSeqNo, String bankCodeStd, FintechAccountStatus status);
+
 	// 같은 사용자 · 은행 · 계좌는 하나뿐이다(uk_fntc_bacnt_user_bank_bacnt)
 	Optional<FintechAccount> findByUserSeqNoAndBankCodeStdAndAccountNumHash(String userSeqNo, String bankCodeStd, String accountNumHash);
 

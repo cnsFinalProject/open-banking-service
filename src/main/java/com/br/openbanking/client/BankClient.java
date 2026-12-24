@@ -8,6 +8,7 @@ import java.io.IOException;
 import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
@@ -46,6 +47,8 @@ public class BankClient {
 	private static final Duration RESPONSE_TIMEOUT = Duration.ofMillis(1000);
 	// 빈 연결 기다리기부터 본문을 다 읽을 때까지의 전체 기한(계획서의 은행 호출 시간). trade의 2초 제한 안에 오픈뱅킹이 503을 줄 수 있다
 	private static final Duration TOTAL_TIMEOUT = Duration.ofMillis(1500);
+
+	private static final Set<String> ACCOUNT_STATUSES = Set.of("ACTIVE", "SUSPENDED", "CLOSED");
 
 	private final CloseableHttpClient httpClient = httpClient();
 	private final RestClient restClient;
@@ -89,11 +92,16 @@ public class BankClient {
 					log.error("은행 호출 오류 bank={} status=404", bank.getBankCodeStd());
 					return new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR);
 				}).items();
-		if (items == null || items.stream().anyMatch(item -> item == null || isBlank(item.accountNo()) || isBlank(item.holderName()))) {
-			log.warn("은행 계좌 목록에 빠진 칸이 있다 bank={}", bank.getBankCodeStd());
+		if (items == null || items.stream().anyMatch(BankClient::isBroken)) {
+			log.warn("은행 계좌 목록에 빠진 칸이나 모르는 상태가 있다 bank={}", bank.getBankCodeStd());
 			throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
 		}
 		return items;
+	}
+
+	private static boolean isBroken(BankAccountListResponse.Account account) {
+		return account == null || isBlank(account.accountNo()) || isBlank(account.holderName())
+				|| isBlank(account.status()) || !ACCOUNT_STATUSES.contains(account.status());
 	}
 
 	private static boolean isBlank(String value) {

@@ -98,9 +98,13 @@ class MockAccountApiTests {
 		registry.add("MOCK_BANK_B_URL", () -> "http://127.0.0.1:" + BANK.getAddress().getPort());
 	}
 
+	void unlink() {
+		jdbc.update("delete from tb_fntc_bacnt_m where opbk_user_no = ? and bank_cd = '902'", USER_1);
+	}
+
 	@BeforeEach
 	void reset() {
-		jdbc.update("delete from tb_fntc_bacnt_m where opbk_user_no = ? and bank_cd = '902'", USER_1);
+		unlink();
 		jdbc.update("update tb_bank_stts_m set stts_cd = 'OPEN', chck_bgng_dt = null");
 		CALLS.clear();
 		bankAnswers(200, items(account(ACCOUNT_B, "ACTIVE")));
@@ -187,6 +191,30 @@ class MockAccountApiTests {
 	}
 
 	@Test
+	@DisplayName("이미 등록된 계좌가 있으면 은행이 정상이든 점검이든 은행을 부르지 않고 저장된 값으로 같은 번호를 준다")
+	void 이미_등록이면_은행을_안_부름() throws Exception {
+		String num = linkedNum();
+		CALLS.clear();
+
+		assertThat(linkedNum()).isEqualTo(num);
+
+		jdbc.update("update tb_bank_stts_m set stts_cd = 'MAINTENANCE', chck_bgng_dt = now()");
+		link(USER_1, "902").andExpect(status().isOk())
+				.andExpect(jsonPath("$.length()").value(6))
+				.andExpect(jsonPath("$.rsp_code").value("A0000"))
+				.andExpect(jsonPath("$.fintech_use_num").value(num))
+				.andExpect(jsonPath("$.bank_code_std").value("902"))
+				.andExpect(jsonPath("$.account_num_masked").value("902-***-***001"))
+				.andExpect(jsonPath("$.account_holder_name").value("테스트일"));
+		// 시드로 등록된 주계좌도 같다
+		link(USER_1, "901").andExpect(jsonPath("$.rsp_code").value("A0000"))
+				.andExpect(jsonPath("$.fintech_use_num").value("120202600000000000000001"));
+
+		assertThat(CALLS).isEmpty();
+		assertThat(rows()).isEqualTo(1);
+	}
+
+	@Test
 	@DisplayName("같은 요청 2건이 동시에 와도 둘 다 같은 번호를 받고 줄은 하나다")
 	void 동시_2건() throws Exception {
 		// 두 요청이 모두 은행까지 간 뒤에 같이 답해 저장이 겹치게 한다
@@ -227,6 +255,7 @@ class MockAccountApiTests {
 		bankAnswers(200, items(account("902-100-000070", "CLOSED"), account("902-100-000071", "SUSPENDED"), account("902-100-000072", "ACTIVE"), account("902-100-000073", "ACTIVE")));
 		link(USER_1, "902").andExpect(jsonPath("$.account_num_masked").value("902-***-***072"));
 
+		unlink();
 		bankAnswers(200, items(account("902-100-000070", "CLOSED"), account("902-100-000071", "SUSPENDED")));
 		link(USER_1, "902").andExpect(jsonPath("$.account_num_masked").value("902-***-***071"));
 	}
@@ -255,7 +284,7 @@ class MockAccountApiTests {
 	}
 
 	@Test
-	@DisplayName("없는 사용자 · 없는 은행은 A0999, 점검 중이면 A0002이고 은행을 부르지 않는다")
+	@DisplayName("없는 사용자 · 없는 은행은 A0999, 등록된 계좌가 없고 점검 중이면 A0002이고 은행을 부르지 않는다")
 	void 은행을_안_부르는_거절() throws Exception {
 		link("9999999999", "902").andExpect(status().isOk()).andExpect(jsonPath("$.rsp_code").value("A0999"))
 				.andExpect(jsonPath("$.fintech_use_num").doesNotExist());
@@ -282,11 +311,13 @@ class MockAccountApiTests {
 	}
 
 	@Test
-	@DisplayName("은행이 끊기거나 5xx · 3xx · 깨진 본문 · 빠진 칸이면 503, 4xx면 500이고 본문과 저장이 없다")
+	@DisplayName("은행이 끊기거나 5xx · 3xx · 깨진 본문 · 빠진 칸 · 모르는 상태면 503, 4xx면 500이고 본문과 저장이 없다")
 	void 은행_실패() throws Exception {
 		answer = exchange -> exchange.close();
 		expectNoBody(503);
-		for (String body : new String[] {"{깨짐", "", "{}", "{\"items\":[{\"status\":\"ACTIVE\"}]}", "{\"items\":[null]}"}) {
+		for (String body : new String[] {"{깨짐", "", "{}", "{\"items\":[{\"status\":\"ACTIVE\"}]}", "{\"items\":[null]}",
+				items(account(ACCOUNT_B, "")), items(account(ACCOUNT_B, "UNKNOWN")),
+				"{\"items\":[{\"accountNo\":\"" + ACCOUNT_B + "\",\"holderName\":\"테스트일\"}]}"}) {
 			bankAnswers(200, body);
 			expectNoBody(503);
 		}
@@ -324,11 +355,15 @@ class MockAccountApiTests {
 	void 로그에_안_남음(CapturedOutput output) throws Exception {
 		String num = linkedNum();
 		linkedNum();
+		// 등록이 남아 있으면 은행을 부르지 않으므로 지우고 실패를 본다
+		unlink();
 		for (int status : new int[] {302, 401, 500}) {
 			bankAnswers(status, items(account(ACCOUNT_B, "ACTIVE")));
 			link(USER_1, "902");
 		}
 		bankAnswers(200, items(account(ACCOUNT_B, "ACTIVE")) + "깨짐");
+		link(USER_1, "902");
+		bankAnswers(200, items(account(ACCOUNT_B, "UNKNOWN")));
 		link(USER_1, "902");
 		bankAnswers(200, items());
 		link(USER_1, "902");

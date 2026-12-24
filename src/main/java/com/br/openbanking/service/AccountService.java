@@ -97,12 +97,19 @@ public class AccountService {
 		if (bank == null) {
 			return linkRejected(bankCodeStd, RSP_ACCOUNT_NOT_FOUND, "은행을 찾을 수 없습니다.", null);
 		}
+		// 은행 점검 확인보다 먼저 본다: trade API-TR-11(CHANGE)이 은행 A · B를 모두 부르므로, 주계좌 은행이 점검이어도 다른 은행 등록이 막히지 않게 한다
+		// TODO(결정필요): 계좌가 2개 이상일 때 고르는 방법. 등록된 계좌도, 은행 목록의 같은 상태 계좌도 지금은 첫 번째(시드는 은행마다 사람당 1개)
+		FintechAccount registered = accounts
+				.findFirstByUserSeqNoAndBankCodeStdAndStatusOrderById(userSeqNo, bankCodeStd, FintechAccountStatus.ACTIVE)
+				.orElse(null);
+		if (registered != null) {
+			return linked(registered, "이미 있음");
+		}
 		if (bank.getStatus() == BankStatus.MAINTENANCE) {
 			return linkRejected(bankCodeStd, RSP_BANK_ERROR, "참가은행 오류입니다.", null);
 		}
 		List<BankAccountListResponse.Account> found = bankClient.getClientAccounts(bank, user.getCustomerId());
 		// 은행에서 정지된 계좌도 등록한다(명세 v0.6.50, 이체 때 은행이 거절한다). 해지된 계좌는 등록하지 않는다
-		// TODO(결정필요): 같은 상태의 계좌가 2개 이상일 때 고르는 방법. 지금은 목록의 첫 번째(시드는 은행마다 사람당 1개)
 		BankAccountListResponse.Account chosen = Stream.of("ACTIVE", "SUSPENDED")
 				.flatMap(status -> found.stream().filter(account -> status.equals(account.status())))
 				.findFirst().orElse(null);
@@ -111,15 +118,20 @@ public class AccountService {
 		}
 
 		String newFintechUseNum = newFintechUseNum();
-		FintechAccount linked = saveLink(newFintechUseNum, userSeqNo, bankCodeStd, chosen);
-		log.info("계좌 연결 bank={} rsp_code={} {}", bankCodeStd, UserService.RSP_OK,
-				linked.getFintechUseNum().equals(newFintechUseNum) ? "새로 만듦" : "이미 있음");
-		return new AccountLinkResponse(UserService.RSP_OK, "", null, linked.getFintechUseNum(), bankCodeStd,
-				UserService.mask(chosen.accountNo()), linked.getAccountHolderName());
+		FintechAccount saved = saveLink(newFintechUseNum, userSeqNo, bankCodeStd, chosen);
+		return linked(saved, saved.getFintechUseNum().equals(newFintechUseNum) ? "새로 만듦" : "이미 있음");
+	}
+
+	private AccountLinkResponse linked(FintechAccount account, String result) {
+		String accountNum = new AccountNumberCipher(encKey, hashKey).decrypt(account.getAccountNumEncrypted());
+		log.info("계좌 연결 bank={} rsp_code={} {}", account.getBankCodeStd(), UserService.RSP_OK, result);
+		return new AccountLinkResponse(UserService.RSP_OK, "", null, account.getFintechUseNum(), account.getBankCodeStd(),
+				UserService.mask(accountNum), account.getAccountHolderName());
 	}
 
 	// 넣기를 먼저 하고 읽는다: 동시에 온 요청은 유니크 제약에서 앞 요청의 커밋을 기다렸다가 그 줄을 읽는다
 	// (먼저 읽으면 그때의 스냅숏이 굳어 앞 요청이 만든 줄이 안 보인다)
+	// TODO(결정필요): 요청으로 생기는 등록 · 재활성화의 등록자 · 수정자(frst_rgtr_id · last_mdfr_id)는 지금 서비스 기본값이다. trade가 요청한 회원을 넘기는 약속이 생기면 기록한다
 	private FintechAccount saveLink(String newFintechUseNum, String userSeqNo, String bankCodeStd, BankAccountListResponse.Account chosen) {
 		AccountNumberCipher cipher = new AccountNumberCipher(encKey, hashKey);
 		String hash = cipher.hash(chosen.accountNo());
