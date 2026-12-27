@@ -112,6 +112,11 @@ public class BankClient {
 		return transact(bank, "/accounts/{no}/transactions?command=withdrawal", accountNum, request);
 	}
 
+	// 입금 · 반환. 결과를 읽는 법은 출금과 같다
+	public String deposit(Bank bank, String accountNum, BankTransactionRequest request) {
+		return transact(bank, "/accounts/{no}/transactions?command=deposit", accountNum, request);
+	}
+
 	private String transact(Bank bank, String path, String accountNum, BankTransactionRequest request) {
 		try {
 			BankTransactionResponse body = withinTotalTimeout(() -> restClient.post()

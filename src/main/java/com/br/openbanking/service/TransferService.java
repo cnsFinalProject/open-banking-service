@@ -2,6 +2,8 @@ package com.br.openbanking.service;
 
 import com.br.openbanking.client.BankClient;
 import com.br.openbanking.dto.BankTransactionRequest;
+import com.br.openbanking.dto.TransferDepositRequest;
+import com.br.openbanking.dto.TransferDepositResponse;
 import com.br.openbanking.dto.TransferWithdrawRequest;
 import com.br.openbanking.dto.TransferWithdrawResponse;
 import com.br.openbanking.entity.Bank;
@@ -16,6 +18,7 @@ import com.br.openbanking.repository.OpenBankingTransactionCommandRepository;
 import com.br.openbanking.repository.OpenBankingTransactionRepository;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.List;
 import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -100,6 +103,32 @@ public class TransferService {
 		// 거절된 출금은 한도에서 빠지므로 이번 금액을 돌려놓는다(429와 같은 계산)
 		long remain = receipt.remainingLimit() + (result.rspCode().equals(RSP_BANK_ERROR) ? amount : 0);
 		return response(request, target.bankCode(), result, String.valueOf(remain));
+	}
+
+	// 입금 · 반환. 하루 한도가 없어 사용자 줄을 잠그지 않는다
+	public TransferDepositResponse deposit(TransferDepositRequest request) {
+		TransferDepositRequest.Item item = request.reqList().getFirst();
+		String bankTranId = item.bankTranId();
+		Target target = findTarget(bankTranId, item.fintechUseNum(), "143");
+		if (target.refusal() != null) {
+			return response(item, target.bankCode(), target.refusal());
+		}
+		FintechAccount account = target.account();
+		String accountNum = decrypt(account);
+		long amount = Long.parseLong(item.tranAmt());
+		Boolean received = commitReceipt("입금이체", bankTranId, target.bankCode(), () -> {
+			commands.insertReceived(bankTranId, OpenBankingTransactionType.DEPOSIT, account.getUserSeqNo(),
+					account.getFintechUseNum(), amount);
+			return true;
+		});
+		if (received == null) {
+			return response(item, target.bankCode(), DUPLICATED);
+		}
+		// 은행은 입금에서 잔액을 보지 않는다. 422는 내부 계정처럼 입금할 수 없는 계좌다
+		Result result = callBank("입금이체", bankTranId, target.bankCode(), "입금할 수 없는 계좌입니다.",
+				() -> bankClient.deposit(target.bank(), accountNum, new BankTransactionRequest(bankTranId, amount,
+						item.printContent(), request.wdPrintContent())));
+		return response(item, target.bankCode(), result);
 	}
 
 	// 접수 전에 돌려보낼 요청인지 본다. 돌려보내면 대장 줄도 은행 호출도 없다
@@ -227,6 +256,15 @@ public class TransferService {
 		return new TransferWithdrawResponse(now.format(UserService.TRAN_DTM), result.rspCode(), result.rspMessage(),
 				request.bankTranId(), now.toLocalDate().format(TRAN_DATE), result.bankRspCode().equals("113") ? bankCode : null,
 				result.bankRspCode(), result.bankRspMessage(), request.tranAmt(), remain);
+	}
+
+	private static TransferDepositResponse response(TransferDepositRequest.Item item, String bankCode, Result result) {
+		logResult("입금이체", item.bankTranId(), bankCode, result, item.tranAmt());
+		ZonedDateTime now = ZonedDateTime.now(UserService.KST);
+		return new TransferDepositResponse(now.format(UserService.TRAN_DTM), result.rspCode(), result.rspMessage(), "1",
+				List.of(new TransferDepositResponse.Item(item.tranNo(), item.bankTranId(), now.toLocalDate().format(TRAN_DATE),
+						result.bankRspCode().equals("143") ? bankCode : null, result.bankRspCode(),
+						result.bankRspMessage(), item.tranAmt())));
 	}
 
 	private static void logResult(String kind, String bankTranId, String bankCode, Result result, String amount) {
