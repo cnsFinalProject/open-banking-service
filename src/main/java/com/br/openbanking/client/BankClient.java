@@ -117,12 +117,19 @@ public class BankClient {
 		return transact(bank, "/accounts/{no}/transactions?command=deposit", accountNum, request);
 	}
 
+	// 결과 확정. 은행에 기록이 없으면 번호를 닫고 813을 준다. 돈은 움직이지 않는다. 결과를 읽는 법은 출금과 같다
+	public String settle(Bank bank, String bankTranId) {
+		return bankRspCode(bank, restClient.post().uri(bank.getServerUrl() + "/transactions/{id}/settle", bankTranId));
+	}
+
 	private String transact(Bank bank, String path, String accountNum, BankTransactionRequest request) {
+		return bankRspCode(bank, restClient.post().uri(bank.getServerUrl() + path, accountNum)
+				.contentType(MediaType.APPLICATION_JSON).body(request));
+	}
+
+	private static String bankRspCode(Bank bank, RestClient.RequestHeadersSpec<?> request) {
 		try {
-			BankTransactionResponse body = withinTotalTimeout(() -> restClient.post()
-					.uri(bank.getServerUrl() + path, accountNum)
-					.contentType(MediaType.APPLICATION_JSON).body(request)
-					.retrieve().body(BankTransactionResponse.class));
+			BankTransactionResponse body = withinTotalTimeout(() -> request.retrieve().body(BankTransactionResponse.class));
 			return body == null ? null : body.bankRspCode();
 		} catch (RestClientException e) {
 			throw failure(bank, e);

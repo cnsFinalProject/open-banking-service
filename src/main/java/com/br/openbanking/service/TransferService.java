@@ -4,12 +4,15 @@ import com.br.openbanking.client.BankClient;
 import com.br.openbanking.dto.BankTransactionRequest;
 import com.br.openbanking.dto.TransferDepositRequest;
 import com.br.openbanking.dto.TransferDepositResponse;
+import com.br.openbanking.dto.TransferResultRequest;
+import com.br.openbanking.dto.TransferResultResponse;
 import com.br.openbanking.dto.TransferWithdrawRequest;
 import com.br.openbanking.dto.TransferWithdrawResponse;
 import com.br.openbanking.entity.Bank;
 import com.br.openbanking.entity.BankStatus;
 import com.br.openbanking.entity.FintechAccount;
 import com.br.openbanking.entity.FintechAccountStatus;
+import com.br.openbanking.entity.OpenBankingTransaction;
 import com.br.openbanking.entity.OpenBankingTransactionStatus;
 import com.br.openbanking.entity.OpenBankingTransactionType;
 import com.br.openbanking.repository.BankRepository;
@@ -37,7 +40,7 @@ import org.springframework.web.server.ResponseStatusException;
 @Service
 public class TransferService {
 
-	// TODO(결정필요): 확정 거절(404 · 410 · 422 · 423 · 429)의 rsp_code는 명세에 없어 A0002를 쓴다(가안)
+	// TODO(결정필요): 확정 거절(404 · 410 · 422 · 423 · 429)과 결과조회의 번호 닫음(813)의 rsp_code는 명세에 없어 A0002를 쓴다(가안)
 	private static final String RSP_BANK_ERROR = "A0002";
 
 	private static final Result DUPLICATED = new Result("A0326", "거래고유번호가 중복되었습니다.", "", "");
@@ -49,6 +52,7 @@ public class TransferService {
 	private static final DateTimeFormatter TRAN_DATE = DateTimeFormatter.BASIC_ISO_DATE;
 
 	private static final String LIMIT_EXCEEDED = "429";
+	private static final String NUMBER_CLOSED = "813";
 
 	private final FintechAccountRepository accounts;
 	private final BankRepository banks;
@@ -94,10 +98,10 @@ public class TransferService {
 		}
 		// TODO(결정필요): wd_limit_remain_amt는 접수 때 계산한 남은 한도(거절이면 이번 금액을 뺀 합계로 계산)이고, 한도를 계산하지 않은 응답은 빈 값이다(가안)
 		if (!receipt.accepted()) {
-			return response(request, target.bankCode(), rejected(LIMIT_EXCEEDED, "하루 출금 한도를 넘었습니다."),
+			return response(request, target.bankCode(), confirmed(OpenBankingTransactionType.WITHDRAW, LIMIT_EXCEEDED),
 					String.valueOf(receipt.remainingLimit()));
 		}
-		Result result = callBank("출금이체", bankTranId, target.bankCode(), "잔액이 부족합니다.",
+		Result result = callBank("출금이체", bankTranId, target.bankCode(), OpenBankingTransactionType.WITHDRAW,
 				() -> bankClient.withdraw(target.bank(), accountNum, new BankTransactionRequest(bankTranId, amount,
 						request.wdPrintContent(), request.dpsPrintContent())));
 		// 거절된 출금은 한도에서 빠지므로 이번 금액을 돌려놓는다(429와 같은 계산)
@@ -124,11 +128,87 @@ public class TransferService {
 		if (received == null) {
 			return response(item, target.bankCode(), DUPLICATED);
 		}
-		// 은행은 입금에서 잔액을 보지 않는다. 422는 내부 계정처럼 입금할 수 없는 계좌다
-		Result result = callBank("입금이체", bankTranId, target.bankCode(), "입금할 수 없는 계좌입니다.",
+		Result result = callBank("입금이체", bankTranId, target.bankCode(), OpenBankingTransactionType.DEPOSIT,
 				() -> bankClient.deposit(target.bank(), accountNum, new BankTransactionRequest(bankTranId, amount,
 						item.printContent(), request.wdPrintContent())));
 		return response(item, target.bankCode(), result);
+	}
+
+	// 이체 결과. 확정되지 않았으면 A0001 + 400이고, 부른 쪽이 나중에 다시 묻는다
+	public TransferResultResponse inquireResult(TransferResultRequest request) {
+		TransferResultRequest.Item item = request.reqList().getFirst();
+		Result result = findResult(item.orgBankTranId(), request.checkType().equals("1")
+				? OpenBankingTransactionType.WITHDRAW : OpenBankingTransactionType.DEPOSIT, Long.parseLong(item.orgTranAmt()));
+		log.info("이체결과조회 bank_tran_id={} rsp_code={} bank_rsp_code={}", item.orgBankTranId(), result.rspCode(),
+				result.bankRspCode());
+		return new TransferResultResponse(ZonedDateTime.now(UserService.KST).format(UserService.TRAN_DTM), result.rspCode(),
+				result.rspMessage(), "1", List.of(new TransferResultResponse.Item(item.tranNo(), item.orgBankTranId(),
+						item.orgBankTranDate(), result.bankRspCode(), result.bankRspMessage(), item.orgTranAmt())));
+	}
+
+	private Result findResult(String bankTranId, OpenBankingTransactionType type, long amount) {
+		OpenBankingTransaction transaction = transactions.findById(bankTranId).orElse(null);
+		if (transaction == null) {
+			// 813을 답하기 전에 번호를 막아야 늦게 온 이체가 돈을 움직이지 못한다. INSERT 한 문장이라 돌아오면 커밋돼 있다
+			try {
+				commands.insertClosed(bankTranId, type, amount, RSP_BANK_ERROR);
+				return confirmed(type, NUMBER_CLOSED);
+			} catch (DuplicateKeyException e) {
+				// 그 사이 이체가 접수됐거나 다른 조회가 먼저 닫았다
+				transaction = transactions.findById(bankTranId).orElseThrow();
+			} catch (PessimisticLockingFailureException e) {
+				log.warn("이체결과조회 번호 닫기 잠금 실패 bank_tran_id={}", bankTranId);
+				return IN_PROGRESS;
+			}
+		}
+		// TODO(결정필요): 원거래의 종류 · 금액이 대장과 다를 때의 응답이 명세에 없다. 확정으로 답하면 다른 거래의 결과를 주게 되어 처리 중으로 답한다(가안)
+		// 날짜는 비교하지 않는다. trade가 보낸 시각과 접수 시각이 한국 0시를 걸치면 같은 거래도 하루 다르다
+		if (transaction.getType() != type || transaction.getTranAmt() != amount) {
+			log.warn("이체결과조회의 거래 종류나 금액이 접수 대장과 다르다 bank_tran_id={}", bankTranId);
+			return IN_PROGRESS;
+		}
+		if (transaction.getStatus() != OpenBankingTransactionStatus.RECEIVED) {
+			return confirmed(type, transaction.getBankRspCode());
+		}
+		// 방금 접수한 번호는 은행 호출이 아직 진행 중일 수 있어 닫지 않는다
+		return commands.isReceivedLongAgo(bankTranId) ? settle(transaction) : IN_PROGRESS;
+	}
+
+	// 은행에 결과를 물어 확정한다. 돈을 새로 움직이지 않으므로 등록이 해지됐거나 은행이 점검 중이어도 부른다
+	private Result settle(OpenBankingTransaction transaction) {
+		String bankTranId = transaction.getBankTranId();
+		// 접수 줄의 등록 계좌와 은행은 외래 키라 반드시 있다
+		FintechAccount account = accounts.findByFintechUseNum(transaction.getFintechUseNum()).orElseThrow();
+		Bank bank = banks.findById(account.getBankCodeStd()).orElseThrow();
+		String bankRspCode;
+		try {
+			bankRspCode = bankClient.settle(bank, bankTranId);
+		} catch (ResponseStatusException e) {
+			if (e.getStatusCode() != HttpStatus.SERVICE_UNAVAILABLE) {
+				log.error("이체결과조회 은행 설정 오류, 접수 상태로 남음 bank_tran_id={} bank={}", bankTranId, bank.getBankCodeStd());
+				throw e;
+			}
+			return IN_PROGRESS;
+		}
+		OpenBankingTransactionStatus status = switch (bankRspCode) {
+			case "000" -> OpenBankingTransactionStatus.SUCCEEDED;
+			case "404", "410", "422", "423" -> OpenBankingTransactionStatus.REJECTED;
+			case NUMBER_CLOSED -> OpenBankingTransactionStatus.CLOSED;
+			case "400" -> null;
+			case null, default -> {
+				log.warn("은행 확정 응답 코드가 없거나 모르는 값이다 bank_tran_id={} bank={}", bankTranId, bank.getBankCodeStd());
+				yield null;
+			}
+		};
+		if (status == null) {
+			return IN_PROGRESS;
+		}
+		Result result = confirmed(transaction.getType(), bankRspCode);
+		if (finish(bankTranId, status, result.rspCode(), bankRspCode)) {
+			return result;
+		}
+		// 다른 처리가 먼저 확정했다. 다음 조회와 답이 같도록 저장된 결과로 답한다
+		return confirmed(transaction.getType(), transactions.findById(bankTranId).orElseThrow().getBankRspCode());
 	}
 
 	// 접수 전에 돌려보낼 요청인지 본다. 돌려보내면 대장 줄도 은행 호출도 없다
@@ -177,8 +257,9 @@ public class TransferService {
 		}
 	}
 
-	// 은행을 한 번 부르고 결과를 나눠, 확정된 것만 대장에 저장한다. 422의 뜻은 출금과 입금이 달라 문구를 받는다
-	private Result callBank(String kind, String bankTranId, String bankCode, String message422, Supplier<String> call) {
+	// 은행을 한 번 부르고 결과를 나눠, 확정된 것만 대장에 저장한다
+	private Result callBank(String kind, String bankTranId, String bankCode, OpenBankingTransactionType type,
+			Supplier<String> call) {
 		String bankRspCode;
 		try {
 			bankRspCode = call.get();
@@ -192,16 +273,11 @@ public class TransferService {
 		return switch (bankRspCode) {
 			case "000" -> {
 				finish(bankTranId, OpenBankingTransactionStatus.SUCCEEDED, UserService.RSP_OK, bankRspCode);
-				yield new Result(UserService.RSP_OK, "", bankRspCode, "");
+				yield confirmed(type, bankRspCode);
 			}
 			case "404", "410", "422", "423" -> {
 				finish(bankTranId, OpenBankingTransactionStatus.REJECTED, RSP_BANK_ERROR, bankRspCode);
-				yield rejected(bankRspCode, switch (bankRspCode) {
-					case "404" -> "계좌를 찾을 수 없습니다.";
-					case "410" -> "해지된 계좌입니다.";
-					case "422" -> message422;
-					default -> "정지된 계좌입니다.";
-				});
+				yield confirmed(type, bankRspCode);
 			}
 			case "400", "409" -> {
 				// 409는 같은 번호를 은행이 다른 내용으로 이미 처리한 것이라 원래 나면 안 된다. 거절로 보지 않고 결과조회에 맡긴다
@@ -236,13 +312,33 @@ public class TransferService {
 	private record Receipt(boolean accepted, long remainingLimit) {
 	}
 
-	private void finish(String bankTranId, OpenBankingTransactionStatus status, String rspCode, String bankRspCode) {
-		if (!commands.finish(bankTranId, status, rspCode, bankRspCode)) {
+	// 이미 확정됐으면 저장하지 않고 false
+	private boolean finish(String bankTranId, OpenBankingTransactionStatus status, String rspCode, String bankRspCode) {
+		boolean saved = commands.finish(bankTranId, status, rspCode, bankRspCode);
+		if (!saved) {
 			log.warn("다른 처리가 먼저 확정해 결과를 덮어쓰지 않았다 bank_tran_id={} bank_rsp_code={}", bankTranId, bankRspCode);
 		}
+		return saved;
 	}
 
 	private record Result(String rspCode, String rspMessage, String bankRspCode, String bankRspMessage) {
+	}
+
+	// 대장에 저장하는 은행 응답 코드의 답. 이체와 결과조회가 함께 써서 언제 물어도 답이 같다
+	private static Result confirmed(OpenBankingTransactionType type, String bankRspCode) {
+		return switch (bankRspCode) {
+			case "000" -> new Result(UserService.RSP_OK, "", bankRspCode, "");
+			case "404" -> rejected(bankRspCode, "계좌를 찾을 수 없습니다.");
+			case "410" -> rejected(bankRspCode, "해지된 계좌입니다.");
+			// 은행은 입금에서 잔액을 보지 않는다. 입금의 422는 내부 계정처럼 입금할 수 없는 계좌다
+			case "422" -> rejected(bankRspCode,
+					type == OpenBankingTransactionType.WITHDRAW ? "잔액이 부족합니다." : "입금할 수 없는 계좌입니다.");
+			case "423" -> rejected(bankRspCode, "정지된 계좌입니다.");
+			case LIMIT_EXCEEDED -> rejected(bankRspCode, "하루 출금 한도를 넘었습니다.");
+			case NUMBER_CLOSED -> rejected(bankRspCode, "처리되지 않은 거래라 번호를 닫았습니다.");
+			// DB 제약(ck_opbk_dlng_rspns)이 막아 저장될 수 없는 값이다
+			default -> throw new IllegalStateException("접수 대장에 있을 수 없는 은행 응답 코드다");
+		};
 	}
 
 	private static Result rejected(String bankRspCode, String bankRspMessage) {
