@@ -118,11 +118,13 @@ public class BankClient {
 	}
 
 	private String transact(Bank bank, String path, String accountNum, BankTransactionRequest request) {
+		return bankRspCode(bank, restClient.post().uri(bank.getServerUrl() + path, accountNum)
+				.contentType(MediaType.APPLICATION_JSON).body(request));
+	}
+
+	private static String bankRspCode(Bank bank, RestClient.RequestHeadersSpec<?> request) {
 		try {
-			BankTransactionResponse body = withinTotalTimeout(() -> restClient.post()
-					.uri(bank.getServerUrl() + path, accountNum)
-					.contentType(MediaType.APPLICATION_JSON).body(request)
-					.retrieve().body(BankTransactionResponse.class));
+			BankTransactionResponse body = withinTotalTimeout(() -> request.retrieve().body(BankTransactionResponse.class));
 			return body == null ? null : body.bankRspCode();
 		} catch (RestClientException e) {
 			throw failure(bank, e);

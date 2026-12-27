@@ -94,10 +94,10 @@ public class TransferService {
 		}
 		// TODO(결정필요): wd_limit_remain_amt는 접수 때 계산한 남은 한도(거절이면 이번 금액을 뺀 합계로 계산)이고, 한도를 계산하지 않은 응답은 빈 값이다(가안)
 		if (!receipt.accepted()) {
-			return response(request, target.bankCode(), rejected(LIMIT_EXCEEDED, "하루 출금 한도를 넘었습니다."),
+			return response(request, target.bankCode(), confirmed(OpenBankingTransactionType.WITHDRAW, LIMIT_EXCEEDED),
 					String.valueOf(receipt.remainingLimit()));
 		}
-		Result result = callBank("출금이체", bankTranId, target.bankCode(), "잔액이 부족합니다.",
+		Result result = callBank("출금이체", bankTranId, target.bankCode(), OpenBankingTransactionType.WITHDRAW,
 				() -> bankClient.withdraw(target.bank(), accountNum, new BankTransactionRequest(bankTranId, amount,
 						request.wdPrintContent(), request.dpsPrintContent())));
 		// 거절된 출금은 한도에서 빠지므로 이번 금액을 돌려놓는다(429와 같은 계산)
@@ -124,8 +124,7 @@ public class TransferService {
 		if (received == null) {
 			return response(item, target.bankCode(), DUPLICATED);
 		}
-		// 은행은 입금에서 잔액을 보지 않는다. 422는 내부 계정처럼 입금할 수 없는 계좌다
-		Result result = callBank("입금이체", bankTranId, target.bankCode(), "입금할 수 없는 계좌입니다.",
+		Result result = callBank("입금이체", bankTranId, target.bankCode(), OpenBankingTransactionType.DEPOSIT,
 				() -> bankClient.deposit(target.bank(), accountNum, new BankTransactionRequest(bankTranId, amount,
 						item.printContent(), request.wdPrintContent())));
 		return response(item, target.bankCode(), result);
@@ -177,8 +176,9 @@ public class TransferService {
 		}
 	}
 
-	// 은행을 한 번 부르고 결과를 나눠, 확정된 것만 대장에 저장한다. 422의 뜻은 출금과 입금이 달라 문구를 받는다
-	private Result callBank(String kind, String bankTranId, String bankCode, String message422, Supplier<String> call) {
+	// 은행을 한 번 부르고 결과를 나눠, 확정된 것만 대장에 저장한다
+	private Result callBank(String kind, String bankTranId, String bankCode, OpenBankingTransactionType type,
+			Supplier<String> call) {
 		String bankRspCode;
 		try {
 			bankRspCode = call.get();
@@ -192,16 +192,11 @@ public class TransferService {
 		return switch (bankRspCode) {
 			case "000" -> {
 				finish(bankTranId, OpenBankingTransactionStatus.SUCCEEDED, UserService.RSP_OK, bankRspCode);
-				yield new Result(UserService.RSP_OK, "", bankRspCode, "");
+				yield confirmed(type, bankRspCode);
 			}
 			case "404", "410", "422", "423" -> {
 				finish(bankTranId, OpenBankingTransactionStatus.REJECTED, RSP_BANK_ERROR, bankRspCode);
-				yield rejected(bankRspCode, switch (bankRspCode) {
-					case "404" -> "계좌를 찾을 수 없습니다.";
-					case "410" -> "해지된 계좌입니다.";
-					case "422" -> message422;
-					default -> "정지된 계좌입니다.";
-				});
+				yield confirmed(type, bankRspCode);
 			}
 			case "400", "409" -> {
 				// 409는 같은 번호를 은행이 다른 내용으로 이미 처리한 것이라 원래 나면 안 된다. 거절로 보지 않고 결과조회에 맡긴다
@@ -243,6 +238,22 @@ public class TransferService {
 	}
 
 	private record Result(String rspCode, String rspMessage, String bankRspCode, String bankRspMessage) {
+	}
+
+	// 대장에 저장하는 은행 응답 코드의 답. 출금과 입금이 함께 쓴다
+	private static Result confirmed(OpenBankingTransactionType type, String bankRspCode) {
+		return switch (bankRspCode) {
+			case "000" -> new Result(UserService.RSP_OK, "", bankRspCode, "");
+			case "404" -> rejected(bankRspCode, "계좌를 찾을 수 없습니다.");
+			case "410" -> rejected(bankRspCode, "해지된 계좌입니다.");
+			// 은행은 입금에서 잔액을 보지 않는다. 입금의 422는 내부 계정처럼 입금할 수 없는 계좌다
+			case "422" -> rejected(bankRspCode,
+					type == OpenBankingTransactionType.WITHDRAW ? "잔액이 부족합니다." : "입금할 수 없는 계좌입니다.");
+			case "423" -> rejected(bankRspCode, "정지된 계좌입니다.");
+			case LIMIT_EXCEEDED -> rejected(bankRspCode, "하루 출금 한도를 넘었습니다.");
+			// DB 제약(ck_opbk_dlng_rspns)이 막아 저장될 수 없는 값이다
+			default -> throw new IllegalStateException("접수 대장에 있을 수 없는 은행 응답 코드다");
+		};
 	}
 
 	private static Result rejected(String bankRspCode, String bankRspMessage) {
