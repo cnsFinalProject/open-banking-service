@@ -1,7 +1,7 @@
 package com.br.openbanking.service;
 
 import com.br.openbanking.client.BankClient;
-import com.br.openbanking.dto.BankWithdrawRequest;
+import com.br.openbanking.dto.BankTransactionRequest;
 import com.br.openbanking.dto.TransferWithdrawRequest;
 import com.br.openbanking.dto.TransferWithdrawResponse;
 import com.br.openbanking.entity.Bank;
@@ -9,12 +9,14 @@ import com.br.openbanking.entity.BankStatus;
 import com.br.openbanking.entity.FintechAccount;
 import com.br.openbanking.entity.FintechAccountStatus;
 import com.br.openbanking.entity.OpenBankingTransactionStatus;
+import com.br.openbanking.entity.OpenBankingTransactionType;
 import com.br.openbanking.repository.BankRepository;
 import com.br.openbanking.repository.FintechAccountRepository;
 import com.br.openbanking.repository.OpenBankingTransactionCommandRepository;
 import com.br.openbanking.repository.OpenBankingTransactionRepository;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
@@ -34,10 +36,14 @@ public class TransferService {
 
 	// TODO(결정필요): 확정 거절(404 · 410 · 422 · 423 · 429)의 rsp_code는 명세에 없어 A0002를 쓴다(가안)
 	private static final String RSP_BANK_ERROR = "A0002";
-	private static final String RSP_IN_PROGRESS = "A0001";
-	private static final String RSP_TIMEOUT = "A0007";
-	private static final String RSP_ACCOUNT_MISMATCH = "A0304";
-	private static final String RSP_DUPLICATE = "A0326";
+
+	private static final Result DUPLICATED = new Result("A0326", "거래고유번호가 중복되었습니다.", "", "");
+	private static final Result ACCOUNT_MISMATCH = new Result("A0304", "핀테크이용번호 정보가 일치하지 않습니다.", "", "");
+	private static final Result IN_PROGRESS = new Result("A0001", "처리 중입니다.", "400", "처리 중");
+	// 결과 모름. 대장은 RECEIVED 그대로이고 trade가 이체결과조회로 확인한다
+	private static final Result UNKNOWN = new Result("A0007", "처리시간이 초과되었습니다.", "", "");
+
+	private static final DateTimeFormatter TRAN_DATE = DateTimeFormatter.BASIC_ISO_DATE;
 
 	private static final String LIMIT_EXCEEDED = "429";
 
@@ -71,84 +77,124 @@ public class TransferService {
 	}
 
 	public TransferWithdrawResponse withdraw(TransferWithdrawRequest request) {
-		// 이미 접수한 번호에 「점검」 · 「등록 계좌 없음」으로 답하면 trade가 결과 모르는 출금을 실패로 볼 수 있어 가장 먼저 본다
-		// 동시에 온 같은 번호는 이 확인을 함께 지나갈 수 있어, 아래 INSERT의 중복 키 처리가 마지막으로 막는다
-		if (transactions.existsById(request.bankTranId())) {
-			return duplicated(request, "");
+		String bankTranId = request.bankTranId();
+		Target target = findTarget(bankTranId, request.fintechUseNum(), "113");
+		if (target.refusal() != null) {
+			return response(request, target.bankCode(), target.refusal(), "");
 		}
-		FintechAccount account = accounts.findByFintechUseNum(request.fintechUseNum())
+		String accountNum = decrypt(target.account());
+		long amount = Long.parseLong(request.tranAmt());
+		Receipt receipt = commitReceipt("출금이체", bankTranId, target.bankCode(),
+				() -> receiveWithdraw(bankTranId, target.account(), amount));
+		if (receipt == null) {
+			return response(request, target.bankCode(), DUPLICATED, "");
+		}
+		// TODO(결정필요): wd_limit_remain_amt는 접수 때 계산한 남은 한도(거절이면 이번 금액을 뺀 합계로 계산)이고, 한도를 계산하지 않은 응답은 빈 값이다(가안)
+		if (!receipt.accepted()) {
+			return response(request, target.bankCode(), rejected(LIMIT_EXCEEDED, "하루 출금 한도를 넘었습니다."),
+					String.valueOf(receipt.remainingLimit()));
+		}
+		Result result = callBank("출금이체", bankTranId, target.bankCode(), "잔액이 부족합니다.",
+				() -> bankClient.withdraw(target.bank(), accountNum, new BankTransactionRequest(bankTranId, amount,
+						request.wdPrintContent(), request.dpsPrintContent())));
+		// 거절된 출금은 한도에서 빠지므로 이번 금액을 돌려놓는다(429와 같은 계산)
+		long remain = receipt.remainingLimit() + (result.rspCode().equals(RSP_BANK_ERROR) ? amount : 0);
+		return response(request, target.bankCode(), result, String.valueOf(remain));
+	}
+
+	// 접수 전에 돌려보낼 요청인지 본다. 돌려보내면 대장 줄도 은행 호출도 없다
+	private Target findTarget(String bankTranId, String fintechUseNum, String maintenanceCode) {
+		// 이미 접수한 번호에 「점검」 · 「등록 계좌 없음」으로 답하면 trade가 결과 모르는 이체를 실패로 볼 수 있어 가장 먼저 본다
+		// 동시에 온 같은 번호는 이 확인을 함께 지나갈 수 있어, 접수 INSERT의 중복 키 처리가 마지막으로 막는다
+		if (transactions.existsById(bankTranId)) {
+			return new Target(null, null, DUPLICATED);
+		}
+		FintechAccount account = accounts.findByFintechUseNum(fintechUseNum)
 				.filter(found -> found.getStatus() == FintechAccountStatus.ACTIVE)
 				.orElse(null);
 		if (account == null) {
-			return response(request, "", RSP_ACCOUNT_MISMATCH, "핀테크이용번호 정보가 일치하지 않습니다.", "", "", "");
+			return new Target(null, null, ACCOUNT_MISMATCH);
 		}
 		// 은행은 외래 키라 반드시 있다
 		Bank bank = banks.findById(account.getBankCodeStd()).orElseThrow();
-		String bankCode = bank.getBankCodeStd();
-		if (bank.getStatus() == BankStatus.MAINTENANCE) {
-			return response(request, bankCode, RSP_BANK_ERROR, "참가은행 오류입니다.", "113", "은행 점검 중", "");
-		}
-		// 접수하기 전에 푼다. 암호화 키 설정이 틀렸을 때 RECEIVED 줄만 남지 않게 한다
-		String accountNum = new AccountNumberCipher(encKey, hashKey).decrypt(account.getAccountNumEncrypted());
-		long amount = Long.parseLong(request.tranAmt());
+		return new Target(account, bank,
+				bank.getStatus() == BankStatus.MAINTENANCE ? rejected(maintenanceCode, "은행 점검 중") : null);
+	}
 
-		Receipt receipt;
+	// refusal이 있으면 접수하지 않고 그대로 답한다
+	private record Target(FintechAccount account, Bank bank, Result refusal) {
+
+		String bankCode() {
+			return bank == null ? "" : bank.getBankCodeStd();
+		}
+
+	}
+
+	// 접수하기 전에 푼다. 암호화 키 설정이 틀렸을 때 RECEIVED 줄만 남지 않게 한다
+	private String decrypt(FintechAccount account) {
+		return new AccountNumberCipher(encKey, hashKey).decrypt(account.getAccountNumEncrypted());
+	}
+
+	// 접수를 커밋한다. 같은 번호가 먼저 접수됐으면 null
+	private <T> T commitReceipt(String kind, String bankTranId, String bankCode, Supplier<T> receive) {
 		try {
-			receipt = tx.execute(status -> receive(request.bankTranId(), account, amount));
+			return tx.execute(status -> receive.get());
 		} catch (DuplicateKeyException e) {
-			return duplicated(request, bankCode);
+			return null;
 		} catch (PessimisticLockingFailureException e) {
-			// TODO(결정필요): 사용자 줄을 1초 안에 잠그지 못했을 때의 응답. 저장한 것이 없어 503으로 답한다(가안)
-			log.warn("출금이체 접수 잠금 실패 bank_tran_id={} bank={}", request.bankTranId(), bankCode);
+			// TODO(결정필요): 잠금을 제때 얻지 못했을 때(출금은 사용자 줄 1초)의 응답. 저장한 것이 없어 503으로 답한다(가안)
+			log.warn("{} 접수 잠금 실패 bank_tran_id={} bank={}", kind, bankTranId, bankCode);
 			throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
 		}
-		// TODO(결정필요): wd_limit_remain_amt는 접수 때 계산한 남은 한도(거절이면 이번 금액을 뺀 합계로 계산)이고, 한도를 계산하지 않은 응답은 빈 값이다(가안)
-		String remain = String.valueOf(receipt.remainingLimit());
-		if (!receipt.accepted()) {
-			return rejected(request, bankCode, LIMIT_EXCEEDED, remain);
-		}
+	}
 
+	// 은행을 한 번 부르고 결과를 나눠, 확정된 것만 대장에 저장한다. 422의 뜻은 출금과 입금이 달라 문구를 받는다
+	private Result callBank(String kind, String bankTranId, String bankCode, String message422, Supplier<String> call) {
 		String bankRspCode;
 		try {
-			bankRspCode = bankClient.withdraw(bank, accountNum, new BankWithdrawRequest(request.bankTranId(), amount,
-					request.wdPrintContent(), request.dpsPrintContent()));
+			bankRspCode = call.get();
 		} catch (ResponseStatusException e) {
 			if (e.getStatusCode() != HttpStatus.SERVICE_UNAVAILABLE) {
-				log.error("출금이체 은행 설정 오류, 접수 상태로 남음 bank_tran_id={} bank={}", request.bankTranId(), bankCode);
+				log.error("{} 은행 설정 오류, 접수 상태로 남음 bank_tran_id={} bank={}", kind, bankTranId, bankCode);
 				throw e;
 			}
-			return unknown(request, bankCode, remain);
+			return UNKNOWN;
 		}
 		return switch (bankRspCode) {
 			case "000" -> {
-				finish(request.bankTranId(), OpenBankingTransactionStatus.SUCCEEDED, UserService.RSP_OK, bankRspCode);
-				yield response(request, bankCode, UserService.RSP_OK, "", bankRspCode, "", remain);
+				finish(bankTranId, OpenBankingTransactionStatus.SUCCEEDED, UserService.RSP_OK, bankRspCode);
+				yield new Result(UserService.RSP_OK, "", bankRspCode, "");
 			}
 			case "404", "410", "422", "423" -> {
-				finish(request.bankTranId(), OpenBankingTransactionStatus.REJECTED, RSP_BANK_ERROR, bankRspCode);
-				// 거절된 출금은 한도에서 빠지므로 이번 금액을 돌려놓는다(429와 같은 계산)
-				yield rejected(request, bankCode, bankRspCode, String.valueOf(receipt.remainingLimit() + amount));
+				finish(bankTranId, OpenBankingTransactionStatus.REJECTED, RSP_BANK_ERROR, bankRspCode);
+				yield rejected(bankRspCode, switch (bankRspCode) {
+					case "404" -> "계좌를 찾을 수 없습니다.";
+					case "410" -> "해지된 계좌입니다.";
+					case "422" -> message422;
+					default -> "정지된 계좌입니다.";
+				});
 			}
 			case "400", "409" -> {
 				// 409는 같은 번호를 은행이 다른 내용으로 이미 처리한 것이라 원래 나면 안 된다. 거절로 보지 않고 결과조회에 맡긴다
 				if (bankRspCode.equals("409")) {
-					log.warn("은행이 같은 번호를 다른 내용으로 알고 있다 bank_tran_id={} bank={}", request.bankTranId(), bankCode);
+					log.warn("은행이 같은 번호를 다른 내용으로 알고 있다 bank_tran_id={} bank={}", bankTranId, bankCode);
 				}
-				yield response(request, bankCode, RSP_IN_PROGRESS, "처리 중입니다.", "400", "처리 중", remain);
+				yield IN_PROGRESS;
 			}
 			case null, default -> {
-				// 모르는 값을 거절로 보면 이미 나간 돈을 놓칠 수 있다
-				log.warn("은행 응답 코드가 없거나 모르는 값이다 bank_tran_id={} bank={}", request.bankTranId(), bankCode);
-				yield unknown(request, bankCode, remain);
+				// 모르는 값을 거절로 보면 이미 움직인 돈을 놓칠 수 있다
+				log.warn("은행 응답 코드가 없거나 모르는 값이다 bank_tran_id={} bank={}", bankTranId, bankCode);
+				yield UNKNOWN;
 			}
 		};
 	}
 
-	// 접수. 한도를 넘어도 커밋한다: 같은 번호가 다시 와도 새로 접수되지 않는다
-	private Receipt receive(String bankTranId, FintechAccount account, long amount) {
+	// 출금 접수. 한도를 넘어도 커밋한다: 같은 번호가 다시 와도 새로 접수되지 않는다
+	private Receipt receiveWithdraw(String bankTranId, FintechAccount account, long amount) {
 		// 잠금이 없으면 동시에 온 두 출금이 같은 합계를 보고 둘 다 통과한다
 		commands.lockUser(account.getUserSeqNo());
-		commands.insertReceivedWithdraw(bankTranId, account.getUserSeqNo(), account.getFintechUseNum(), amount);
+		commands.insertReceived(bankTranId, OpenBankingTransactionType.WITHDRAW, account.getUserSeqNo(),
+				account.getFintechUseNum(), amount);
 		long total = commands.sumWithdrawalsOfSameDay(bankTranId);
 		if (total <= dailyLimit) {
 			return new Receipt(true, dailyLimit - total);
@@ -167,36 +213,25 @@ public class TransferService {
 		}
 	}
 
-	private static TransferWithdrawResponse duplicated(TransferWithdrawRequest request, String bankCode) {
-		return response(request, bankCode, RSP_DUPLICATE, "거래고유번호가 중복되었습니다.", "", "", "");
+	private record Result(String rspCode, String rspMessage, String bankRspCode, String bankRspMessage) {
 	}
 
-	private static TransferWithdrawResponse rejected(TransferWithdrawRequest request, String bankCode,
-			String bankRspCode, String remain) {
-		String message = switch (bankRspCode) {
-			case "404" -> "계좌를 찾을 수 없습니다.";
-			case "410" -> "해지된 계좌입니다.";
-			case "422" -> "잔액이 부족합니다.";
-			case "423" -> "정지된 계좌입니다.";
-			case LIMIT_EXCEEDED -> "하루 출금 한도를 넘었습니다.";
-			default -> throw new IllegalArgumentException("거절 코드가 아니다");
-		};
-		return response(request, bankCode, RSP_BANK_ERROR, "참가은행 오류입니다.", bankRspCode, message, remain);
+	private static Result rejected(String bankRspCode, String bankRspMessage) {
+		return new Result(RSP_BANK_ERROR, "참가은행 오류입니다.", bankRspCode, bankRspMessage);
 	}
 
-	// 결과 모름. 대장은 RECEIVED 그대로이고 trade가 이체결과조회로 확인한다
-	private static TransferWithdrawResponse unknown(TransferWithdrawRequest request, String bankCode, String remain) {
-		return response(request, bankCode, RSP_TIMEOUT, "처리시간이 초과되었습니다.", "", "", remain);
-	}
-
-	private static TransferWithdrawResponse response(TransferWithdrawRequest request, String bankCode, String rspCode,
-			String rspMessage, String bankRspCode, String bankRspMessage, String remain) {
-		log.info("출금이체 bank_tran_id={} bank={} rsp_code={} bank_rsp_code={} tran_amt={}", request.bankTranId(), bankCode,
-				rspCode, bankRspCode, request.tranAmt());
+	private static TransferWithdrawResponse response(TransferWithdrawRequest request, String bankCode, Result result,
+			String remain) {
+		logResult("출금이체", request.bankTranId(), bankCode, result, request.tranAmt());
 		ZonedDateTime now = ZonedDateTime.now(UserService.KST);
-		return new TransferWithdrawResponse(now.format(UserService.TRAN_DTM), rspCode, rspMessage, request.bankTranId(),
-				now.toLocalDate().format(DateTimeFormatter.BASIC_ISO_DATE), bankRspCode.equals("113") ? bankCode : null,
-				bankRspCode, bankRspMessage, request.tranAmt(), remain);
+		return new TransferWithdrawResponse(now.format(UserService.TRAN_DTM), result.rspCode(), result.rspMessage(),
+				request.bankTranId(), now.toLocalDate().format(TRAN_DATE), result.bankRspCode().equals("113") ? bankCode : null,
+				result.bankRspCode(), result.bankRspMessage(), request.tranAmt(), remain);
+	}
+
+	private static void logResult(String kind, String bankTranId, String bankCode, Result result, String amount) {
+		log.info("{} bank_tran_id={} bank={} rsp_code={} bank_rsp_code={} tran_amt={}", kind, bankTranId, bankCode,
+				result.rspCode(), result.bankRspCode(), amount);
 	}
 
 }
