@@ -18,6 +18,8 @@ openbanking:
   account:
     enc-key: ${MOCK_OPENBANKING_ACCOUNT_ENC_KEY:}
     hash-key: ${MOCK_OPENBANKING_ACCOUNT_HASH_KEY:}
+  # 사용자마다 하루(한국 0시 기준) 출금 한도, 원. 은행 A · B를 합쳐 센다
+  withdraw-daily-limit: 10000000
   # 시드(local · dev 프로필에서만 쓴다). 표가 비어 있는데 값이 비면 서버 시작을 멈춘다
   seed:
     # 은행 상태 표(tb_bank_stts_m.srvr_addr)에 넣을 모의 은행 A · B 주소

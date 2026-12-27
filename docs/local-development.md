@@ -13,6 +13,7 @@
 표는 Flyway가 만든다. 서비스가 켜질 때 `src/main/resources/db/migration`의 파일을 차례로 올린다(공통 표가 없어 V1부터 이 서비스의 표).
 
 1. infrastructure 저장소 `local` 폴더에서 `docker compose up -d mariadb-openbank`로 모의 오픈뱅킹 DB를 띄운다. 처음이거나 DB 계정이 바뀐 뒤라면 그 폴더 README의 "표가 바뀌었을 때" 절 순서로 볼륨을 다시 만든다.
+   - 오픈뱅킹 DB만 다시 만들면 하루 한도와 접수 번호가 사라지므로 trade · 은행 DB도 함께 다시 만든다.
 2. `local` 프로필과 DB 비밀번호를 주고 실행한다. 비밀번호는 infrastructure `local/.env`의 `LOCAL_DB_PASSWORD` 값이다. DB 포트를 바꿨다면 `LOCAL_OPENBANK_DB_PORT`도 준다(기본 3316).
    - IntelliJ: 실행 설정의 Active profiles에 `local`, Environment variables에 `LOCAL_DB_PASSWORD=<값>;MOCK_OPENBANKING_API_KEY=<키>`
    - 명령줄: `$env:LOCAL_DB_PASSWORD='<값>'; $env:MOCK_OPENBANKING_API_KEY='<키>'; .\gradlew.bat bootRun --args='--spring.profiles.active=local'`

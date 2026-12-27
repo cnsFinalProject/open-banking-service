@@ -2,6 +2,8 @@ package com.br.openbanking.client;
 
 import com.br.openbanking.dto.BankAccountListResponse;
 import com.br.openbanking.dto.BankBalanceResponse;
+import com.br.openbanking.dto.BankTransactionResponse;
+import com.br.openbanking.dto.BankWithdrawRequest;
 import com.br.openbanking.entity.Bank;
 import jakarta.annotation.PreDestroy;
 import java.io.IOException;
@@ -23,6 +25,7 @@ import org.apache.hc.core5.util.Timeout;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
+import org.springframework.http.MediaType;
 import org.springframework.http.client.HttpComponentsClientHttpRequestFactory;
 import org.springframework.http.converter.json.JacksonJsonHttpMessageConverter;
 import org.springframework.stereotype.Component;
@@ -47,6 +50,10 @@ public class BankClient {
 	private static final Duration RESPONSE_TIMEOUT = Duration.ofMillis(1000);
 	// 빈 연결 기다리기부터 본문을 다 읽을 때까지의 전체 기한(계획서의 은행 호출 시간). trade의 2초 제한 안에 오픈뱅킹이 503을 줄 수 있다
 	private static final Duration TOTAL_TIMEOUT = Duration.ofMillis(1500);
+
+	// 동시에 부를 수 있는 수. trade → 오픈뱅킹 연결 풀 20개와 맞췄다. 기본값(은행마다 5개)이면 6번째 이체부터 빈 연결을 못 얻는다
+	private static final int MAX_CONNECTIONS_PER_BANK = 20;
+	private static final int MAX_CONNECTIONS = 40;
 
 	private static final Set<String> ACCOUNT_STATUSES = Set.of("ACTIVE", "SUSPENDED", "CLOSED");
 
@@ -99,6 +106,20 @@ public class BankClient {
 		return items;
 	}
 
+	// 출금. 은행의 bankRspCode를 그대로 준다(본문이나 칸이 없으면 null). 업무 거절도 HTTP 200이라 404는 「없음」이 아니라 주소 설정 오류(500)다
+	// 503은 결과 모름이다. 은행의 잠금 대기 1초와 여기 응답 대기 1초가 겹쳐, 은행이 400(저장한 것 없음)을 주기 전에 시간 초과가 먼저 날 수 있다. 둘 다 결과 모름이다
+	public String withdraw(Bank bank, String accountNum, BankWithdrawRequest request) {
+		try {
+			BankTransactionResponse body = withinTotalTimeout(() -> restClient.post()
+					.uri(bank.getServerUrl() + "/accounts/{no}/transactions?command=withdrawal", accountNum)
+					.contentType(MediaType.APPLICATION_JSON).body(request)
+					.retrieve().body(BankTransactionResponse.class));
+			return body == null ? null : body.bankRspCode();
+		} catch (RestClientException e) {
+			throw failure(bank, e);
+		}
+	}
+
 	private static boolean isBroken(BankAccountListResponse.Account account) {
 		return account == null || isBlank(account.accountNo()) || isBlank(account.holderName())
 				|| isBlank(account.status()) || !ACCOUNT_STATUSES.contains(account.status());
@@ -115,20 +136,26 @@ public class BankClient {
 			body = withinTotalTimeout(() -> restClient.get().uri(bank.getServerUrl() + path, variable).retrieve().body(type));
 		} catch (HttpClientErrorException.NotFound e) {
 			return Optional.empty();
-		} catch (HttpClientErrorException e) {
-			log.error("은행 호출 오류 bank={} status={}", bank.getBankCodeStd(), e.getStatusCode().value());
-			throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR);
 		} catch (RestClientException e) {
-			log.warn("은행 호출 실패 bank={} status={} {}", bank.getBankCodeStd(),
-					e instanceof RestClientResponseException r ? r.getStatusCode().value() : "없음",
-					e.getClass().getSimpleName());
-			throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+			throw failure(bank, e);
 		}
 		if (body == null) {
 			log.warn("은행 응답 본문 없음 bank={}", bank.getBankCodeStd());
 			throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
 		}
 		return Optional.of(body);
+	}
+
+	// 4xx는 키 · 주소 설정 오류라 500, 나머지는 503
+	private static ResponseStatusException failure(Bank bank, RestClientException e) {
+		if (e instanceof HttpClientErrorException clientError) {
+			log.error("은행 호출 오류 bank={} status={}", bank.getBankCodeStd(), clientError.getStatusCode().value());
+			return new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR);
+		}
+		log.warn("은행 호출 실패 bank={} status={} {}", bank.getBankCodeStd(),
+				e instanceof RestClientResponseException r ? r.getStatusCode().value() : "없음",
+				e.getClass().getSimpleName());
+		return new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
 	}
 
 	// 호출을 가상 스레드에 맡기고 전체 기한까지만 기다린다. 끊을 수 없는 주소 찾기(DNS)가 늦어도 부른 쪽은 제때 답을 받는다
@@ -158,6 +185,8 @@ public class BankClient {
 		return HttpClients.custom()
 				.setConnectionManager(PoolingHttpClientConnectionManagerBuilder.create()
 						.setDefaultConnectionConfig(ConnectionConfig.custom().setConnectTimeout(Timeout.of(CONNECT_TIMEOUT)).build())
+						.setMaxConnPerRoute(MAX_CONNECTIONS_PER_BANK)
+						.setMaxConnTotal(MAX_CONNECTIONS)
 						.build())
 				.disableAutomaticRetries()
 				.disableRedirectHandling()
