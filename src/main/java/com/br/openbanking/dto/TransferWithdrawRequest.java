@@ -36,9 +36,11 @@ public record TransferWithdrawRequest(
 	// 2월 31일 · 25시처럼 없는 날짜 · 시각을 거른다. 빈 값은 @NotNull이 본다
 	@AssertTrue
 	public boolean isTranDtimeReal() {
-		if (tranDtime == null) {
-			return true;
-		}
+		return tranDtime == null || isReal(tranDtime);
+	}
+
+	// 입금이체 요청도 같은 규칙을 쓴다
+	static boolean isReal(String tranDtime) {
 		try {
 			LocalDateTime.parse(tranDtime, TRAN_DTIME);
 			return true;

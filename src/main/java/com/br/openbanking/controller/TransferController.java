@@ -1,5 +1,7 @@
 package com.br.openbanking.controller;
 
+import com.br.openbanking.dto.TransferDepositRequest;
+import com.br.openbanking.dto.TransferDepositResponse;
 import com.br.openbanking.dto.TransferWithdrawRequest;
 import com.br.openbanking.dto.TransferWithdrawResponse;
 import com.br.openbanking.service.TransferService;
@@ -26,6 +28,12 @@ public class TransferController {
 	@PostMapping("/v2.0/transfer/withdraw/fin_num")
 	public TransferWithdrawResponse withdraw(@Valid @RequestBody TransferWithdrawRequest request) {
 		return transferService.withdraw(request);
+	}
+
+	// INT-OB-02 입금이체. 입금과 반환이 함께 쓴다
+	@PostMapping("/v2.0/transfer/deposit/fin_num")
+	public TransferDepositResponse deposit(@Valid @RequestBody TransferDepositRequest request) {
+		return transferService.deposit(request);
 	}
 
 	// 예외 메시지에 요청 값(이름 · 적요)이나 본문 조각이 들어갈 수 있어 예외를 받지도 남기지도 않는다

@@ -110,6 +110,68 @@ OpenAPI를 API 계약으로 사용한다. 호출 방향, 필요한 요청·응�
 - `wd_limit_remain_amt`는 접수할 때 계산한 남은 한도다. 거절(`404` · `410` · `422` · `423` · `429`)이면 이번 금액을 뺀 합계로 계산하고, 한도를 계산하지 않은 응답은 빈 문자열이다(미정).
 - 은행 호출 시간 제한은 잔액조회와 같다. 은행 동시 연결은 은행마다 20개, 전체 40개이고 조회와 이체가 함께 쓴다.
 
+## 입금이체 (가안 · WBS 3.6.4)
+
+`POST /v2.0/transfer/deposit/fin_num` · INT-OB-02 · 은행의 미결제 계정에서 등록 계좌로 돈을 옮긴다. 입금과 반환이 함께 쓴다. 처리 순서 · 형식 규칙 · 결과 코드는 [출금이체](#출금이체-가안--wbs-363)와 같고 아래만 다르다.
+
+요청 예시(가짜 값). `req_list`는 정확히 1건, `req_cnt`는 `1`, `name_check_option`은 `off`만 받는다. 목록 안의 값이 틀려도 400(본문 없음)이다.
+
+```json
+{
+  "cntr_account_type": "N",
+  "cntr_account_num": "0000000000",
+  "wd_print_content": "T7",
+  "name_check_option": "off",
+  "tran_dtime": "20260101120000",
+  "req_cnt": "1",
+  "req_list": [
+    {
+      "tran_no": "1",
+      "bank_tran_id": "T000000000U000000002",
+      "fintech_use_num": "000000000000000000000000",
+      "print_content": "바로바로 홍길동",
+      "tran_amt": "300000",
+      "req_client_name": "홍길동",
+      "req_client_num": "1",
+      "transfer_purpose": "TR"
+    }
+  ]
+}
+```
+
+| 이름 | 형식 | 설명 |
+| --- | --- | --- |
+| `print_content` | 20자까지 | 받는 사람 통장 적요(고객 줄). 채우지 않고 그대로 은행에 넘긴다 |
+| `wd_print_content` | 20자까지 | 은행 미결제 줄 적요. 출금이체의 같은 이름 칸(고객 줄, 14자)과 뜻이 다르다 |
+| `tran_no` | | 있는지만 보고 응답에 그대로 돌려준다 |
+
+응답 예시(가짜 값)
+
+```json
+{
+  "api_tran_dtm": "20260101120000000",
+  "rsp_code": "A0000",
+  "rsp_message": "",
+  "res_cnt": "1",
+  "res_list": [
+    {
+      "tran_no": "1",
+      "bank_tran_id": "T000000000U000000002",
+      "bank_tran_date": "20260101",
+      "bank_rsp_code": "000",
+      "bank_rsp_message": "",
+      "tran_amt": "300000"
+    }
+  ]
+}
+```
+
+- 거절되거나 결과를 몰라도 `res_list`는 1건이다.
+- 은행 점검이면 `A0002` + `143`이고, `bank_code_tran`은 `res_list` 안에 있다(위치 미정).
+- 하루 한도가 없다. `429`와 `wd_limit_remain_amt`가 없고, 입금은 출금 한도 합계에 들어가지 않는다. 은행이 `429`를 주면 모르는 코드로 보고 `A0007`로 답한다.
+- `422`는 잔액 부족이 아니라 입금할 수 없는 계좌(은행 내부 계정)다.
+- `bank_tran_id`는 출금과 입금을 합쳐 하나뿐이다. 출금에 쓴 번호로 입금을 보내도 `A0326`이다.
+
 ## 모의 계좌 연결 (가안)
 
 `POST /mock/accounts` · INT-OB-04 · 호출자는 trade, `X-API-Key` 필요. 금결원에 없는 모의 전용 주소라 local · dev 프로필에만 있고 그 밖에서는 404다.

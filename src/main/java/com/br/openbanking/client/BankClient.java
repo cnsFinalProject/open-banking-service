@@ -2,8 +2,8 @@ package com.br.openbanking.client;
 
 import com.br.openbanking.dto.BankAccountListResponse;
 import com.br.openbanking.dto.BankBalanceResponse;
+import com.br.openbanking.dto.BankTransactionRequest;
 import com.br.openbanking.dto.BankTransactionResponse;
-import com.br.openbanking.dto.BankWithdrawRequest;
 import com.br.openbanking.entity.Bank;
 import jakarta.annotation.PreDestroy;
 import java.io.IOException;
@@ -108,10 +108,19 @@ public class BankClient {
 
 	// 출금. 은행의 bankRspCode를 그대로 준다(본문이나 칸이 없으면 null). 업무 거절도 HTTP 200이라 404는 「없음」이 아니라 주소 설정 오류(500)다
 	// 503은 결과 모름이다. 은행의 잠금 대기 1초와 여기 응답 대기 1초가 겹쳐, 은행이 400(저장한 것 없음)을 주기 전에 시간 초과가 먼저 날 수 있다. 둘 다 결과 모름이다
-	public String withdraw(Bank bank, String accountNum, BankWithdrawRequest request) {
+	public String withdraw(Bank bank, String accountNum, BankTransactionRequest request) {
+		return transact(bank, "/accounts/{no}/transactions?command=withdrawal", accountNum, request);
+	}
+
+	// 입금 · 반환. 결과를 읽는 법은 출금과 같다
+	public String deposit(Bank bank, String accountNum, BankTransactionRequest request) {
+		return transact(bank, "/accounts/{no}/transactions?command=deposit", accountNum, request);
+	}
+
+	private String transact(Bank bank, String path, String accountNum, BankTransactionRequest request) {
 		try {
 			BankTransactionResponse body = withinTotalTimeout(() -> restClient.post()
-					.uri(bank.getServerUrl() + "/accounts/{no}/transactions?command=withdrawal", accountNum)
+					.uri(bank.getServerUrl() + path, accountNum)
 					.contentType(MediaType.APPLICATION_JSON).body(request)
 					.retrieve().body(BankTransactionResponse.class));
 			return body == null ? null : body.bankRspCode();

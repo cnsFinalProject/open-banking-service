@@ -1,6 +1,7 @@
 package com.br.openbanking.repository;
 
 import com.br.openbanking.entity.OpenBankingTransactionStatus;
+import com.br.openbanking.entity.OpenBankingTransactionType;
 import javax.sql.DataSource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.SQLErrorCodeSQLExceptionTranslator;
@@ -26,9 +27,10 @@ public class OpenBankingTransactionCommandRepository {
 	}
 
 	// 번호 선점(P3). 같은 번호가 있으면 DuplicateKeyException이다. JPA save()는 같은 번호를 덮어써서 쓰지 않는다
-	public void insertReceivedWithdraw(String bankTranId, String userSeqNo, String fintechUseNum, long amount) {
+	public void insertReceived(String bankTranId, OpenBankingTransactionType type, String userSeqNo, String fintechUseNum,
+			long amount) {
 		jdbc.update("insert into tb_opbk_dlng_t (bank_dlng_id, dlng_type_cd, opbk_user_no, fntc_utztn_no, amt, stts_cd)"
-				+ " values (?, 'WITHDRAW', ?, ?, ?, 'RECEIVED')", bankTranId, userSeqNo, fintechUseNum, amount);
+				+ " values (?, ?, ?, ?, ?, 'RECEIVED')", bankTranId, type.name(), userSeqNo, fintechUseNum, amount);
 	}
 
 	// 방금 접수한 줄과 같은 날(한국 0시부터, crt_dt는 UTC) 그 사용자의 출금 합계. 접수한 줄도 들어간다
