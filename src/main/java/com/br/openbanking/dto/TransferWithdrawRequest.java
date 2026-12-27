@@ -1,9 +1,15 @@
 package com.br.openbanking.dto;
 
+import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
+import java.time.format.ResolverStyle;
+import java.util.Locale;
 import tools.jackson.databind.PropertyNamingStrategies.SnakeCaseStrategy;
 import tools.jackson.databind.annotation.JsonNaming;
 
@@ -23,4 +29,22 @@ public record TransferWithdrawRequest(
 		@NotBlank String reqClientName,
 		@NotBlank String reqClientNum,
 		@NotNull @Pattern(regexp = "TR") String transferPurpose) {
+
+	private static final DateTimeFormatter TRAN_DTIME = DateTimeFormatter.ofPattern("uuuuMMddHHmmss", Locale.ROOT)
+			.withResolverStyle(ResolverStyle.STRICT);
+
+	// 2월 31일 · 25시처럼 없는 날짜 · 시각을 거른다. 빈 값은 @NotNull이 본다
+	@AssertTrue
+	public boolean isTranDtimeReal() {
+		if (tranDtime == null) {
+			return true;
+		}
+		try {
+			LocalDateTime.parse(tranDtime, TRAN_DTIME);
+			return true;
+		} catch (DateTimeParseException e) {
+			return false;
+		}
+	}
+
 }

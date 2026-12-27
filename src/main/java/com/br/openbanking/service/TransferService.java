@@ -12,6 +12,7 @@ import com.br.openbanking.entity.OpenBankingTransactionStatus;
 import com.br.openbanking.repository.BankRepository;
 import com.br.openbanking.repository.FintechAccountRepository;
 import com.br.openbanking.repository.OpenBankingTransactionCommandRepository;
+import com.br.openbanking.repository.OpenBankingTransactionRepository;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import lombok.extern.slf4j.Slf4j;
@@ -42,6 +43,7 @@ public class TransferService {
 
 	private final FintechAccountRepository accounts;
 	private final BankRepository banks;
+	private final OpenBankingTransactionRepository transactions;
 	private final OpenBankingTransactionCommandRepository commands;
 	private final BankClient bankClient;
 	private final TransactionTemplate tx;
@@ -50,13 +52,14 @@ public class TransferService {
 	private final long dailyLimit;
 
 	public TransferService(FintechAccountRepository accounts, BankRepository banks,
-			OpenBankingTransactionCommandRepository commands, BankClient bankClient,
+			OpenBankingTransactionRepository transactions, OpenBankingTransactionCommandRepository commands, BankClient bankClient,
 			PlatformTransactionManager transactionManager,
 			@Value("${openbanking.account.enc-key:}") String encKey,
 			@Value("${openbanking.account.hash-key:}") String hashKey,
 			@Value("${openbanking.withdraw-daily-limit}") long dailyLimit) {
 		this.accounts = accounts;
 		this.banks = banks;
+		this.transactions = transactions;
 		this.commands = commands;
 		this.bankClient = bankClient;
 		// 사용자 줄을 잠근 뒤의 합계 조회가 앞 요청의 커밋을 볼 수 있어야 한다
@@ -68,6 +71,11 @@ public class TransferService {
 	}
 
 	public TransferWithdrawResponse withdraw(TransferWithdrawRequest request) {
+		// 이미 접수한 번호에 「점검」 · 「등록 계좌 없음」으로 답하면 trade가 결과 모르는 출금을 실패로 볼 수 있어 가장 먼저 본다
+		// 동시에 온 같은 번호는 이 확인을 함께 지나갈 수 있어, 아래 INSERT의 중복 키 처리가 마지막으로 막는다
+		if (transactions.existsById(request.bankTranId())) {
+			return duplicated(request, "");
+		}
 		FintechAccount account = accounts.findByFintechUseNum(request.fintechUseNum())
 				.filter(found -> found.getStatus() == FintechAccountStatus.ACTIVE)
 				.orElse(null);
@@ -88,7 +96,7 @@ public class TransferService {
 		try {
 			receipt = tx.execute(status -> receive(request.bankTranId(), account, amount));
 		} catch (DuplicateKeyException e) {
-			return response(request, bankCode, RSP_DUPLICATE, "거래고유번호가 중복되었습니다.", "", "", "");
+			return duplicated(request, bankCode);
 		} catch (PessimisticLockingFailureException e) {
 			// TODO(결정필요): 사용자 줄을 1초 안에 잠그지 못했을 때의 응답. 저장한 것이 없어 503으로 답한다(가안)
 			log.warn("출금이체 접수 잠금 실패 bank_tran_id={} bank={}", request.bankTranId(), bankCode);
@@ -157,6 +165,10 @@ public class TransferService {
 		if (!commands.finish(bankTranId, status, rspCode, bankRspCode)) {
 			log.warn("다른 처리가 먼저 확정해 결과를 덮어쓰지 않았다 bank_tran_id={} bank_rsp_code={}", bankTranId, bankRspCode);
 		}
+	}
+
+	private static TransferWithdrawResponse duplicated(TransferWithdrawRequest request, String bankCode) {
+		return response(request, bankCode, RSP_DUPLICATE, "거래고유번호가 중복되었습니다.", "", "", "");
 	}
 
 	private static TransferWithdrawResponse rejected(TransferWithdrawRequest request, String bankCode,

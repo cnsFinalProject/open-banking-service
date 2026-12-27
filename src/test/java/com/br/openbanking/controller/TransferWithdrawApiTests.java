@@ -254,7 +254,9 @@ class TransferWithdrawApiTests {
 			"wd_print_content, ''", "wd_print_content, '  '", "wd_print_content, 열다섯글자가되는출금통장적요글",
 			"dps_print_content, ''", "dps_print_content, 123456789012345678901",
 			"tran_amt, 0", "tran_amt, -1", "tran_amt, 1.5", "tran_amt, ''", "tran_amt, 1000000000000",
-			"fintech_use_num, 12020260000000000000000", "tran_dtime, 2026010112000", "transfer_purpose, XX"})
+			"fintech_use_num, 12020260000000000000000", "tran_dtime, 2026010112000",
+			"tran_dtime, 20260231120000", "tran_dtime, 20260101250000", "tran_dtime, 20260101126000", "tran_dtime, 20260229120000",
+			"transfer_purpose, XX"})
 	@DisplayName("형식이 틀리면 본문 없는 400이고, 저장도 은행 호출도 없고, 값이 로그에 없다")
 	void 형식_오류는_400(String field, String value, CapturedOutput output) throws Exception {
 		Map<String, String> body = body(TRAN_ID, FINTECH_1, 300_000);
@@ -288,6 +290,15 @@ class TransferWithdrawApiTests {
 		Map<String, String> body = body(TRAN_ID, FINTECH_1, 1);
 		body.put("wd_print_content", "가".repeat(14));
 		body.put("dps_print_content", "가".repeat(20));
+
+		expect(send(body), "A0000", "000", "9999999");
+	}
+
+	@Test
+	@DisplayName("윤년 2월 29일은 있는 날짜라 받는다")
+	void 윤년_요청_시각() throws Exception {
+		Map<String, String> body = body(TRAN_ID, FINTECH_1, 1);
+		body.put("tran_dtime", "20280229120000");
 
 		expect(send(body), "A0000", "000", "9999999");
 	}
@@ -337,6 +348,24 @@ class TransferWithdrawApiTests {
 		assertThat(CALLS).hasSize(1);
 		assertThat(ledger(TRAN_ID)).isEqualTo("SUCCEEDED A0000 000");
 		assertThat(jdbc.queryForObject("select amt from tb_opbk_dlng_t", Long.class)).isEqualTo(300_000);
+	}
+
+	@Test
+	@DisplayName("결과를 모르는 번호를 다시 보내면 은행 점검 · 등록 해지 · 없는 핀테크이용번호여도 A0326이고 대장은 그대로다")
+	void 같은_번호는_다른_검사보다_먼저() throws Exception {
+		bankAnswers(500, "");
+		expectUnknown();
+		Map<String, Object> before = jdbc.queryForMap("select * from tb_opbk_dlng_t");
+
+		jdbc.update("update tb_bank_stts_m set stts_cd = 'MAINTENANCE', chck_bgng_dt = now() where bank_cd = '901'");
+		expect(withdraw(), "A0326", "", "");
+		jdbc.update("update tb_bank_stts_m set stts_cd = 'OPEN', chck_bgng_dt = null");
+		jdbc.update("update tb_fntc_bacnt_m set stts_cd = 'CLOSED' where fntc_utztn_no = ?", FINTECH_1);
+		expect(withdraw(), "A0326", "", "");
+		expect(withdraw(1, "999999999999999999999999", 300_000), "A0326", "", "");
+
+		assertThat(jdbc.queryForMap("select * from tb_opbk_dlng_t")).isEqualTo(before);
+		assertThat(CALLS).hasSize(1);
 	}
 
 	@Test
