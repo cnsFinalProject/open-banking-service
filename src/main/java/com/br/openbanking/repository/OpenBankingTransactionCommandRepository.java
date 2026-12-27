@@ -33,6 +33,20 @@ public class OpenBankingTransactionCommandRepository {
 				+ " values (?, ?, ?, ?, ?, 'RECEIVED')", bankTranId, type.name(), userSeqNo, fintechUseNum, amount);
 	}
 
+	// 접수한 적 없는 번호를 닫는다. 그 뒤에 늦게 온 이체는 A0326이다. 사용자와 등록 계좌는 알 수 없어 비운다
+	// 그 사이 접수됐으면 DuplicateKeyException, 접수가 커밋되지 않아 1초 안에 못 넣으면 PessimisticLockingFailureException이다
+	public void insertClosed(String bankTranId, OpenBankingTransactionType type, long amount, String rspCode) {
+		jdbc.update("set statement innodb_lock_wait_timeout = 1 for"
+				+ " insert into tb_opbk_dlng_t (bank_dlng_id, dlng_type_cd, amt, stts_cd, rspns_cd, bank_rspns_cd)"
+				+ " values (?, ?, ?, 'CLOSED', ?, '813')", bankTranId, type.name(), amount, rspCode);
+	}
+
+	// 접수한 지 30초가 지났는지. 접수 시각을 DB가 넣으므로 비교도 앱 시계가 아니라 DB 시각으로 한다
+	public boolean isReceivedLongAgo(String bankTranId) {
+		return jdbc.queryForObject("select crt_dt <= current_timestamp(3) - interval 30 second"
+				+ " from tb_opbk_dlng_t where bank_dlng_id = ?", Boolean.class, bankTranId);
+	}
+
 	// 방금 접수한 줄과 같은 날(한국 0시부터, crt_dt는 UTC) 그 사용자의 출금 합계. 접수한 줄도 들어간다
 	// 날짜를 앱 시계가 아니라 접수한 줄의 시각으로 정해, 0시를 걸쳐도 자기 줄이 합계에서 빠지지 않는다
 	// TODO(결정필요): 나중에 반환된 출금도 한도에 넣을지(계획서 5-2의 16, 팀 확인 전). 지금은 넣는다
