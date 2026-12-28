@@ -2,12 +2,14 @@ package com.br.openbanking.client;
 
 import com.br.openbanking.dto.BankAccountListResponse;
 import com.br.openbanking.dto.BankBalanceResponse;
+import com.br.openbanking.dto.BankTransactionListResponse;
 import com.br.openbanking.dto.BankTransactionRequest;
 import com.br.openbanking.dto.BankTransactionResponse;
 import com.br.openbanking.entity.Bank;
 import jakarta.annotation.PreDestroy;
 import java.io.IOException;
 import java.time.Duration;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -89,12 +91,19 @@ public class BankClient {
 	// TODO(결정필요): 은행 응답 없음 · 5xx · 읽을 수 없는 본문은 503, 404가 아닌 4xx(키 · 주소 설정 오류)는 500(가안)
 	// 예외 문장에 주소(계좌번호)나 본문이 들어갈 수 있어 원래 예외를 붙이지도 남기지도 않는다
 	public Optional<BankBalanceResponse> getBalance(Bank bank, String accountNum) {
-		return get(bank, "/accounts/{no}/balance", accountNum, BankBalanceResponse.class);
+		return get(bank, "/accounts/{no}/balance", BankBalanceResponse.class, accountNum);
+	}
+
+	// 거래내역 한 쪽. cursor가 null이면 첫 쪽이고, 은행에 그 계좌가 없으면(404) 비어 있다. 실패 처리는 잔액과 같다
+	public Optional<BankTransactionListResponse> getTransactions(Bank bank, String accountNum, LocalDate from,
+			LocalDate to, Long cursor) {
+		String path = "/accounts/{no}/transactions?from={from}&to={to}" + (cursor == null ? "" : "&cursor={cursor}");
+		return get(bank, path, BankTransactionListResponse.class, accountNum, from, to, cursor);
 	}
 
 	// 고객의 계좌 목록. 없으면 빈 목록이다. 은행은 없는 고객에도 200을 주므로 404는 주소 설정 오류(500)다
 	public List<BankAccountListResponse.Account> getClientAccounts(Bank bank, String clientId) {
-		List<BankAccountListResponse.Account> items = get(bank, "/clients/{id}/accounts", clientId, BankAccountListResponse.class)
+		List<BankAccountListResponse.Account> items = get(bank, "/clients/{id}/accounts", BankAccountListResponse.class, clientId)
 				.orElseThrow(() -> {
 					log.error("은행 호출 오류 bank={} status=404", bank.getBankCodeStd());
 					return new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR);
@@ -146,10 +155,10 @@ public class BankClient {
 	}
 
 	// 404면 비어 있다. 계좌번호 · 고객 ID는 uri 변수로 넘긴다. 지표 uri 태그에 틀만 남는다
-	private <T> Optional<T> get(Bank bank, String path, String variable, Class<T> type) {
+	private <T> Optional<T> get(Bank bank, String path, Class<T> type, Object... variables) {
 		T body;
 		try {
-			body = withinTotalTimeout(() -> restClient.get().uri(bank.getServerUrl() + path, variable).retrieve().body(type));
+			body = withinTotalTimeout(() -> restClient.get().uri(bank.getServerUrl() + path, variables).retrieve().body(type));
 		} catch (HttpClientErrorException.NotFound e) {
 			return Optional.empty();
 		} catch (RestClientException e) {

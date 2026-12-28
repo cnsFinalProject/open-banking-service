@@ -58,6 +58,58 @@ OpenAPI를 API 계약으로 사용한다. 호출 방향, 필요한 요청·응�
 
 은행 호출 시간 제한은 빈 연결 기다리기 0.2초 · 연결 0.3초 · 응답 대기(다음 데이터가 올 때까지) 1초이고, 이와 별도로 빈 연결 기다리기부터 본문을 다 읽을 때까지 전체 1.5초다. 어느 하나라도 넘으면 은행 요청을 끊고 503을 준다. 1.5초는 은행 호출 한 번의 기한이라 오픈뱅킹의 DB 조회 시간은 들어가지 않는다.
 
+## 거래내역조회 (가안)
+
+`GET /v2.0/account/transaction_list/fin_num` · 금결원 명세 2.3.2 · 호출자는 trade, `X-API-Key` 필요
+
+칸 이름은 금결원 원문으로 아직 확인하지 못한 가안이다(미정). 빠지거나 길이 · 형식이 틀리면 400(본문 없음)이다.
+
+| 이름 | 형식 | 설명 |
+| --- | --- | --- |
+| `bank_tran_id` | AN(20) | 거래고유번호. 응답에 그대로 돌려준다 |
+| `fintech_use_num` | AN(24) | 핀테크이용번호 |
+| `inquiry_type` | A(1) | `A`(입금 · 출금 모두)만 받는다 |
+| `inquiry_base` | A(1) | `D`(날짜 기준)만 받는다 |
+| `from_date` · `to_date` | N(8) | 조회 시작일 · 종료일 `yyyyMMdd`. 두 날 모두 포함하고 한국 시각으로 자른다 |
+| `sort_order` | A(1) | `D`(최신순)만 받는다 |
+| `tran_dtime` | N(14) | 요청 시각 `yyyyMMddHHmmss` |
+| `befor_inquiry_trace_info` | N(18) 이하 | 선택. 다음 쪽을 부를 때 직전 응답의 값을 그대로 넣는다 |
+
+응답 예시(가짜 값). 값은 모두 문자열이고 금액은 원 단위다. 한 쪽은 25건이다.
+
+```json
+{
+  "api_tran_id": "00000000-0000-0000-0000-000000000000",
+  "api_tran_dtm": "20260101120000000",
+  "rsp_code": "A0000",
+  "rsp_message": "",
+  "bank_tran_id": "T000000000U000000002",
+  "bank_tran_date": "20260101",
+  "bank_code_tran": "901",
+  "bank_rsp_code": "000",
+  "bank_rsp_message": "",
+  "fintech_use_num": "000000000000000000000000",
+  "page_record_cnt": "1",
+  "next_page_yn": "N",
+  "befor_inquiry_trace_info": "",
+  "res_list": [
+    {
+      "tran_date": "20260101",
+      "tran_time": "110000",
+      "inout_type": "입금",
+      "print_content": "가짜이름",
+      "tran_amt": "10000",
+      "after_balance_amt": "20000",
+      "bank_tran_id": "T000000000U000000001"
+    }
+  ]
+}
+```
+
+- `res_list`의 `bank_tran_id`는 금결원 응답에 없는 확장 칸이다. trade가 바로바로 이체인지 가리는 데 쓴다.
+- 계좌를 만들 때 넣은 시작 잔액은 거래로 보지 않아 목록에 나오지 않는다.
+- 거절 코드 · 503 · 500과 은행 호출 시간 제한은 위 잔액조회와 같다. 200이어도 `A0000`이 아니면 `res_list`는 빈 목록이다.
+
 ## 출금이체 (가안 · WBS 3.6.3)
 
 `POST /v2.0/transfer/withdraw/fin_num` · INT-OB-01 · 호출자는 trade, `X-API-Key` 필요. 등록 계좌에서 은행의 미결제 계정으로 돈을 옮긴다.
