@@ -4,8 +4,8 @@ import java.util.List;
 import tools.jackson.databind.PropertyNamingStrategies.SnakeCaseStrategy;
 import tools.jackson.databind.annotation.JsonNaming;
 
-// 거래내역조회 응답. 값은 모두 문자열이고 없으면 빈 문자열이다
-// TODO(결정필요): 칸 이름은 금결원 명세 v2.2.1 2.3.2 기준 가안. balance_amt 등 우리가 안 쓰는 칸은 뺐다
+// INT-OB-08 거래내역조회 응답. 값은 모두 문자열이고 없으면 빈 문자열이다
+// 칸 이름은 금결원 명세 v2.2.1 2.3.2 그대로. balance_amt · tran_type · branch_name은 주지 않는다
 @JsonNaming(SnakeCaseStrategy.class)
 public record AccountTransactionListResponse(String apiTranId, String apiTranDtm, String rspCode, String rspMessage,
 		String bankTranId, String bankTranDate, String bankCodeTran, String bankRspCode, String bankRspMessage,

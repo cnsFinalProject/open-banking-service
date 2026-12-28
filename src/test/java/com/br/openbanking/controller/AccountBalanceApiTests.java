@@ -370,10 +370,12 @@ class AccountBalanceApiTests {
 	}
 
 	MockHttpServletRequestBuilder transactionList(String from, String to, String trace) {
-		return get("/v2.0/account/transaction_list/fin_num").header("X-API-Key", KEY)
+		MockHttpServletRequestBuilder request = get("/v2.0/account/transaction_list/fin_num").header("X-API-Key", KEY)
 				.param("bank_tran_id", TRAN_ID).param("fintech_use_num", FINTECH_1).param("inquiry_type", "A")
 				.param("inquiry_base", "D").param("from_date", from).param("to_date", to).param("sort_order", "D")
-				.param("tran_dtime", TRAN_DTIME).param("befor_inquiry_trace_info", trace);
+				.param("tran_dtime", TRAN_DTIME);
+		// 첫 쪽은 파라미터 자체가 없다
+		return trace == null ? request : request.param("befor_inquiry_trace_info", trace);
 	}
 
 	@Test
@@ -385,7 +387,7 @@ class AccountBalanceApiTests {
 				{"bankTranId":"T000000000U000000008","amount":10000,"balanceAfter":10000,"printContent":"테스트입금","createdAt":"2026-01-10T14:59:59Z"}],
 				"nextCursor":7}""");
 
-		mvc.perform(transactionList("20260110", "20260111", "")).andExpect(status().isOk())
+		mvc.perform(transactionList("20260110", "20260111", null)).andExpect(status().isOk())
 				.andExpect(jsonPath("$.length()").value(14))
 				.andExpect(jsonPath("$.rsp_code").value("A0000"))
 				.andExpect(jsonPath("$.bank_tran_id").value(TRAN_ID))
@@ -418,11 +420,11 @@ class AccountBalanceApiTests {
 	@DisplayName("거래내역도 잔액과 같은 조건으로 거절하고, 은행 오류는 503이다")
 	void 거래내역_거절() throws Exception {
 		bankAnswers(404, "");
-		mvc.perform(transactionList("20260110", "20260111", "")).andExpect(status().isOk())
+		mvc.perform(transactionList("20260110", "20260111", null)).andExpect(status().isOk())
 				.andExpect(jsonPath("$.rsp_code").value("A0002")).andExpect(jsonPath("$.bank_rsp_code").value("404"))
 				.andExpect(jsonPath("$.next_page_yn").value("N")).andExpect(jsonPath("$.res_list.length()").value(0));
 		bankAnswers(500, "");
-		mvc.perform(transactionList("20260110", "20260111", "")).andExpect(status().isServiceUnavailable())
+		mvc.perform(transactionList("20260110", "20260111", null)).andExpect(status().isServiceUnavailable())
 				.andExpect(content().string(""));
 	}
 
@@ -430,10 +432,10 @@ class AccountBalanceApiTests {
 	@DisplayName("거래내역 파라미터 오류는 은행에 묻지 않고 400이다")
 	void 거래내역_파라미터_오류는_400() throws Exception {
 		mvc.perform(transactionList("20260110", "20260111", "abc")).andExpect(status().isBadRequest());
-		mvc.perform(transactionList("2026-01-10", "20260111", "")).andExpect(status().isBadRequest())
+		mvc.perform(transactionList("2026-01-10", "20260111", null)).andExpect(status().isBadRequest())
 				.andExpect(content().string(""));
-		mvc.perform(transactionList("20260110", "20261301", "")).andExpect(status().isBadRequest());
-		mvc.perform(transactionList("20260110", "20260111", "").param("inquiry_type", "I"))
+		mvc.perform(transactionList("20260110", "20261301", null)).andExpect(status().isBadRequest());
+		mvc.perform(transactionList("20260110", "20260111", null).param("inquiry_type", "I"))
 				.andExpect(status().isBadRequest());
 
 		assertThat(CALLS).isEmpty();
@@ -445,9 +447,9 @@ class AccountBalanceApiTests {
 		bankAnswers(200, """
 				{"items":[{"bankTranId":"T000000000U000000009","amount":1,"balanceAfter":1,"printContent":"테스트적요",
 				"createdAt":"2026-01-10T15:00:00Z"}],"nextCursor":null}""");
-		mvc.perform(transactionList("20260110", "20260111", ""));
+		mvc.perform(transactionList("20260110", "20260111", null));
 		bankAnswers(500, "{\"accountNo\":\"" + ACCOUNT_1 + "\"}");
-		mvc.perform(transactionList("20260110", "20260111", ""));
+		mvc.perform(transactionList("20260110", "20260111", null));
 
 		assertThat(output).contains("거래내역조회 bank_tran_id=" + TRAN_ID + " bank=901 rsp_code=A0000")
 				.doesNotContain(ACCOUNT_1, FINTECH_1, "테스트적요");
