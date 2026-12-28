@@ -32,8 +32,8 @@ public class AccountController {
 		return accountService.getBalance(bankTranId, fintechUseNum);
 	}
 
-	// 거래내역조회(금결원 명세 v2.2.1 2.3.2). 전체(A) · 일자 기준(D) · 최신순(D)만 받고 나머지 값은 400이다
-	// befor_inquiry_trace_info는 앞 응답에서 받은 값을 그대로 돌려받아 다음 쪽을 준다
+	// INT-OB-08 거래내역조회(금결원 명세 v2.2.1 2.3.2). 전체(A) · 일자 기준(D) · 최신순(D)만 받고 나머지 값은 400이다
+	// befor_inquiry_trace_info는 앞 응답에서 받은 값을 그대로 돌려받아 다음 쪽을 준다. 첫 쪽이면 파라미터가 오지 않는다
 	@GetMapping("/v2.0/account/transaction_list/fin_num")
 	public AccountTransactionListResponse transactionList(
 			@RequestParam("bank_tran_id") @Pattern(regexp = "[A-Za-z0-9]{20}") String bankTranId,
