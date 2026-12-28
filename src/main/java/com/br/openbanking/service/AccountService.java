@@ -3,8 +3,10 @@ package com.br.openbanking.service;
 import com.br.openbanking.client.BankClient;
 import com.br.openbanking.dto.AccountBalanceResponse;
 import com.br.openbanking.dto.AccountLinkResponse;
+import com.br.openbanking.dto.AccountTransactionListResponse;
 import com.br.openbanking.dto.BankAccountListResponse;
 import com.br.openbanking.dto.BankBalanceResponse;
+import com.br.openbanking.dto.BankTransactionListResponse;
 import com.br.openbanking.entity.Bank;
 import com.br.openbanking.entity.BankStatus;
 import com.br.openbanking.entity.FintechAccount;
@@ -14,6 +16,7 @@ import com.br.openbanking.repository.BankRepository;
 import com.br.openbanking.repository.FintechAccountRepository;
 import com.br.openbanking.repository.OpenBankingUserRepository;
 import java.security.SecureRandom;
+import java.time.LocalDate;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
@@ -24,7 +27,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
-// 등록 계좌 잔액조회 · 모의 계좌 연결. 거래 기록(tb_opbk_dlng_t)에는 남기지 않는다
+// 등록 계좌 잔액조회 · 거래내역조회 · 모의 계좌 연결. 거래 기록(tb_opbk_dlng_t)에는 남기지 않는다
 // 은행 호출이 DB 트랜잭션 안에 들어가지 않게 @Transactional을 걸지 않는다. 계좌 저장만 TransactionTemplate으로 짧게 묶는다
 // 계좌번호 · 예금주 · 핀테크이용번호 · 사용자 번호 · 고객 ID는 로그 · 예외에 남기지 않는다
 @Slf4j
@@ -84,6 +87,29 @@ public class AccountService {
 		return response(bankTranId, fintechUseNum, UserService.RSP_OK, "", bank.getBankCodeStd(), "000", "",
 				String.valueOf(balance.balance()), String.valueOf(balance.availableBalance()),
 				"1", bank.getBankName() + " 입출금");
+	}
+
+	// 거래내역 한 쪽. 거절 조건과 코드는 잔액조회와 같다
+	public AccountTransactionListResponse getTransactions(String bankTranId, String fintechUseNum, LocalDate from,
+			LocalDate to, Long cursor) {
+		FintechAccount account = accounts.findByFintechUseNum(fintechUseNum)
+				.filter(found -> found.getStatus() == FintechAccountStatus.ACTIVE)
+				.orElse(null);
+		if (account == null) {
+			return listRejected(bankTranId, fintechUseNum, RSP_ACCOUNT_NOT_FOUND, "등록 계좌를 찾을 수 없습니다.", "", "", "");
+		}
+		Bank bank = banks.findById(account.getBankCodeStd()).orElseThrow();
+		if (bank.getStatus() == BankStatus.MAINTENANCE) {
+			return listRejected(bankTranId, fintechUseNum, RSP_BANK_ERROR, "참가은행 오류입니다.",
+					bank.getBankCodeStd(), "", "은행 점검 중");
+		}
+		String accountNum = new AccountNumberCipher(encKey, hashKey).decrypt(account.getAccountNumEncrypted());
+		BankTransactionListResponse page = bankClient.getTransactions(bank, accountNum, from, to, cursor).orElse(null);
+		if (page == null) {
+			return listRejected(bankTranId, fintechUseNum, RSP_BANK_ERROR, "참가은행 오류입니다.",
+					bank.getBankCodeStd(), "404", "계좌를 찾을 수 없습니다.");
+		}
+		return listResponse(bankTranId, fintechUseNum, UserService.RSP_OK, "", bank.getBankCodeStd(), "000", "", page);
 	}
 
 	// 은행에 있는 고객 계좌를 등록 계좌로 만든다. 이미 있으면 그 계좌를 그대로 준다(여러 번 불러도 같음)
@@ -155,6 +181,31 @@ public class AccountService {
 	private static AccountLinkResponse linkRejected(String bankCodeStd, String rspCode, String rspMessage, String bankRspCode) {
 		log.info("계좌 연결 거절 bank={} rsp_code={} bank_rsp_code={}", bankCodeStd, rspCode, bankRspCode);
 		return AccountLinkResponse.rejected(rspCode, rspMessage, bankRspCode);
+	}
+
+	private static AccountTransactionListResponse listRejected(String bankTranId, String fintechUseNum, String rspCode,
+			String rspMessage, String bankCode, String bankRspCode, String bankRspMessage) {
+		return listResponse(bankTranId, fintechUseNum, rspCode, rspMessage, bankCode, bankRspCode, bankRspMessage,
+				new BankTransactionListResponse(List.of(), null));
+	}
+
+	private static AccountTransactionListResponse listResponse(String bankTranId, String fintechUseNum, String rspCode,
+			String rspMessage, String bankCode, String bankRspCode, String bankRspMessage, BankTransactionListResponse page) {
+		log.info("거래내역조회 bank_tran_id={} bank={} rsp_code={} bank_rsp_code={}", bankTranId, bankCode, rspCode, bankRspCode);
+		ZonedDateTime now = ZonedDateTime.now(UserService.KST);
+		return new AccountTransactionListResponse(UUID.randomUUID().toString(), now.format(UserService.TRAN_DTM), rspCode,
+				rspMessage, bankTranId, now.toLocalDate().format(DateTimeFormatter.BASIC_ISO_DATE), bankCode, bankRspCode,
+				bankRspMessage, fintechUseNum, String.valueOf(page.items().size()), page.nextCursor() == null ? "N" : "Y",
+				page.nextCursor() == null ? "" : page.nextCursor().toString(),
+				page.items().stream().map(AccountService::toTransaction).toList());
+	}
+
+	// 은행은 UTC 시각 · 부호 있는 금액을 준다. 금결원 형식인 한국 날짜 · 시각과 입출금 구분 · 절댓값으로 바꾼다
+	private static AccountTransactionListResponse.Transaction toTransaction(BankTransactionListResponse.Item item) {
+		ZonedDateTime at = item.createdAt().atZone(UserService.KST);
+		return new AccountTransactionListResponse.Transaction(at.format(DateTimeFormatter.ofPattern("yyyyMMdd")),
+				at.format(DateTimeFormatter.ofPattern("HHmmss")), item.amount() > 0 ? "입금" : "출금", item.printContent(),
+				String.valueOf(Math.abs(item.amount())), String.valueOf(item.balanceAfter()), item.bankTranId());
 	}
 
 	private static AccountBalanceResponse rejected(String bankTranId, String fintechUseNum, String rspCode,

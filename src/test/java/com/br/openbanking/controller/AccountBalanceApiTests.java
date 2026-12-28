@@ -39,6 +39,7 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -156,7 +157,7 @@ class AccountBalanceApiTests {
 		assertThat(CALLS).containsExactly("/accounts/" + ACCOUNT_1 + "/balance " + BANK_KEY);
 		// 지표 태그에는 계좌번호 대신 틀이 남는다
 		assertThat(meters.get("http.client.requests").timers())
-				.allSatisfy(timer -> assertThat(timer.getId().getTag("uri")).isEqualTo("/accounts/{no}/balance"));
+				.allSatisfy(timer -> assertThat(timer.getId().getTag("uri")).startsWith("/accounts/{no}/"));
 	}
 
 	@Test
@@ -366,6 +367,90 @@ class AccountBalanceApiTests {
 
 		assertThat(output).contains("bank_tran_id=" + TRAN_ID + " bank=901 rsp_code=A0000 bank_rsp_code=000")
 				.doesNotContain(ACCOUNT_1, FINTECH_1, "테스트일", "1100000001");
+	}
+
+	MockHttpServletRequestBuilder transactionList(String from, String to, String trace) {
+		return get("/v2.0/account/transaction_list/fin_num").header("X-API-Key", KEY)
+				.param("bank_tran_id", TRAN_ID).param("fintech_use_num", FINTECH_1).param("inquiry_type", "A")
+				.param("inquiry_base", "D").param("from_date", from).param("to_date", to).param("sort_order", "D")
+				.param("tran_dtime", TRAN_DTIME).param("befor_inquiry_trace_info", trace);
+	}
+
+	@Test
+	@DisplayName("거래내역은 한국 날짜 · 입출금 구분 · 절댓값으로 바꿔 주고, 다음 쪽 값은 은행에 cursor로 돌려준다")
+	void 거래내역_조회() throws Exception {
+		bankAnswers(200, """
+				{"items":[
+				{"bankTranId":"T000000000U000000009","amount":-3000,"balanceAfter":7000,"printContent":"테스트출금","createdAt":"2026-01-10T15:00:00Z"},
+				{"bankTranId":"T000000000U000000008","amount":10000,"balanceAfter":10000,"printContent":"테스트입금","createdAt":"2026-01-10T14:59:59Z"}],
+				"nextCursor":7}""");
+
+		mvc.perform(transactionList("20260110", "20260111", "")).andExpect(status().isOk())
+				.andExpect(jsonPath("$.length()").value(14))
+				.andExpect(jsonPath("$.rsp_code").value("A0000"))
+				.andExpect(jsonPath("$.bank_tran_id").value(TRAN_ID))
+				.andExpect(jsonPath("$.bank_rsp_code").value("000"))
+				.andExpect(jsonPath("$.page_record_cnt").value("2"))
+				.andExpect(jsonPath("$.next_page_yn").value("Y"))
+				.andExpect(jsonPath("$.befor_inquiry_trace_info").value("7"))
+				.andExpect(jsonPath("$.res_list[0].length()").value(7))
+				.andExpect(jsonPath("$.res_list[0].tran_date").value("20260111"))
+				.andExpect(jsonPath("$.res_list[0].tran_time").value("000000"))
+				.andExpect(jsonPath("$.res_list[0].inout_type").value("출금"))
+				.andExpect(jsonPath("$.res_list[0].tran_amt").value("3000"))
+				.andExpect(jsonPath("$.res_list[0].after_balance_amt").value("7000"))
+				.andExpect(jsonPath("$.res_list[0].print_content").value("테스트출금"))
+				.andExpect(jsonPath("$.res_list[0].bank_tran_id").value("T000000000U000000009"))
+				.andExpect(jsonPath("$.res_list[1].tran_date").value("20260110"))
+				.andExpect(jsonPath("$.res_list[1].tran_time").value("235959"))
+				.andExpect(jsonPath("$.res_list[1].inout_type").value("입금"));
+		bankAnswers(200, "{\"items\":[],\"nextCursor\":null}");
+		mvc.perform(transactionList("20260110", "20260111", "7")).andExpect(status().isOk())
+				.andExpect(jsonPath("$.next_page_yn").value("N"))
+				.andExpect(jsonPath("$.befor_inquiry_trace_info").value(""))
+				.andExpect(jsonPath("$.res_list.length()").value(0));
+
+		String path = "/accounts/" + ACCOUNT_1 + "/transactions?from=2026-01-10&to=2026-01-11";
+		assertThat(CALLS).containsExactly(path + " " + BANK_KEY, path + "&cursor=7 " + BANK_KEY);
+	}
+
+	@Test
+	@DisplayName("거래내역도 잔액과 같은 조건으로 거절하고, 은행 오류는 503이다")
+	void 거래내역_거절() throws Exception {
+		bankAnswers(404, "");
+		mvc.perform(transactionList("20260110", "20260111", "")).andExpect(status().isOk())
+				.andExpect(jsonPath("$.rsp_code").value("A0002")).andExpect(jsonPath("$.bank_rsp_code").value("404"))
+				.andExpect(jsonPath("$.next_page_yn").value("N")).andExpect(jsonPath("$.res_list.length()").value(0));
+		bankAnswers(500, "");
+		mvc.perform(transactionList("20260110", "20260111", "")).andExpect(status().isServiceUnavailable())
+				.andExpect(content().string(""));
+	}
+
+	@Test
+	@DisplayName("거래내역 파라미터 오류는 은행에 묻지 않고 400이다")
+	void 거래내역_파라미터_오류는_400() throws Exception {
+		mvc.perform(transactionList("20260110", "20260111", "abc")).andExpect(status().isBadRequest());
+		mvc.perform(transactionList("2026-01-10", "20260111", "")).andExpect(status().isBadRequest())
+				.andExpect(content().string(""));
+		mvc.perform(transactionList("20260110", "20261301", "")).andExpect(status().isBadRequest());
+		mvc.perform(transactionList("20260110", "20260111", "").param("inquiry_type", "I"))
+				.andExpect(status().isBadRequest());
+
+		assertThat(CALLS).isEmpty();
+	}
+
+	@Test
+	@DisplayName("거래내역 로그에도 계좌번호 · 핀테크이용번호 · 적요가 남지 않는다")
+	void 거래내역_로그에_안_남음(CapturedOutput output) throws Exception {
+		bankAnswers(200, """
+				{"items":[{"bankTranId":"T000000000U000000009","amount":1,"balanceAfter":1,"printContent":"테스트적요",
+				"createdAt":"2026-01-10T15:00:00Z"}],"nextCursor":null}""");
+		mvc.perform(transactionList("20260110", "20260111", ""));
+		bankAnswers(500, "{\"accountNo\":\"" + ACCOUNT_1 + "\"}");
+		mvc.perform(transactionList("20260110", "20260111", ""));
+
+		assertThat(output).contains("거래내역조회 bank_tran_id=" + TRAN_ID + " bank=901 rsp_code=A0000")
+				.doesNotContain(ACCOUNT_1, FINTECH_1, "테스트적요");
 	}
 
 }
