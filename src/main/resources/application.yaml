@@ -20,6 +20,12 @@ openbanking:
     hash-key: ${MOCK_OPENBANKING_ACCOUNT_HASH_KEY:}
   # 사용자마다 하루(한국 0시 기준) 출금 한도, 원. 은행 A · B를 합쳐 센다
   withdraw-daily-limit: 10000000
+  # 장애 시연(X-Mock-Fault, local · dev 프로필에서만 쓴다)
+  mock-fault:
+    # 늦은 답을 붙잡는 시간. trade의 제한 시간 2초보다 길어야 한다
+    answer-delay: 3s
+    # LATE가 은행을 부르기까지의 시간
+    late-call-delay: 180s
   # 시드(local · dev 프로필에서만 쓴다). 표가 비어 있는데 값이 비면 서버 시작을 멈춘다
   seed:
     # 은행 상태 표(tb_bank_stts_m.srvr_addr)에 넣을 모의 은행 A · B 주소

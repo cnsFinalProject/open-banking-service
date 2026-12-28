@@ -22,6 +22,7 @@ import com.br.openbanking.repository.OpenBankingTransactionRepository;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
+import java.util.Optional;
 import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -59,6 +60,7 @@ public class TransferService {
 	private final OpenBankingTransactionRepository transactions;
 	private final OpenBankingTransactionCommandRepository commands;
 	private final BankClient bankClient;
+	private final MockFaultService mockFaults;
 	private final TransactionTemplate tx;
 	private final String encKey;
 	private final String hashKey;
@@ -66,7 +68,7 @@ public class TransferService {
 
 	public TransferService(FintechAccountRepository accounts, BankRepository banks,
 			OpenBankingTransactionRepository transactions, OpenBankingTransactionCommandRepository commands, BankClient bankClient,
-			PlatformTransactionManager transactionManager,
+			Optional<MockFaultService> mockFaults, PlatformTransactionManager transactionManager,
 			@Value("${openbanking.account.enc-key:}") String encKey,
 			@Value("${openbanking.account.hash-key:}") String hashKey,
 			@Value("${openbanking.withdraw-daily-limit}") long dailyLimit) {
@@ -75,6 +77,8 @@ public class TransferService {
 		this.transactions = transactions;
 		this.commands = commands;
 		this.bankClient = bankClient;
+		// local · dev가 아니면 null
+		this.mockFaults = mockFaults.orElse(null);
 		// 사용자 줄을 잠근 뒤의 합계 조회가 앞 요청의 커밋을 볼 수 있어야 한다
 		this.tx = new TransactionTemplate(transactionManager);
 		this.tx.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
@@ -83,7 +87,8 @@ public class TransferService {
 		this.dailyLimit = dailyLimit;
 	}
 
-	public TransferWithdrawResponse withdraw(TransferWithdrawRequest request) {
+	public TransferWithdrawResponse withdraw(TransferWithdrawRequest request, String mockFault) {
+		MockFaultService.Fault fault = parseFault(mockFault);
 		String bankTranId = request.bankTranId();
 		Target target = findTarget(bankTranId, request.fintechUseNum(), "113");
 		if (target.refusal() != null) {
@@ -101,7 +106,7 @@ public class TransferService {
 			return response(request, target.bankCode(), confirmed(OpenBankingTransactionType.WITHDRAW, LIMIT_EXCEEDED),
 					String.valueOf(receipt.remainingLimit()));
 		}
-		Result result = callBank("출금이체", bankTranId, target.bankCode(), OpenBankingTransactionType.WITHDRAW,
+		Result result = send(fault, "출금이체", bankTranId, target.bankCode(), OpenBankingTransactionType.WITHDRAW,
 				() -> bankClient.withdraw(target.bank(), accountNum, new BankTransactionRequest(bankTranId, amount,
 						request.wdPrintContent(), request.dpsPrintContent())));
 		// 거절된 출금은 한도에서 빠지므로 이번 금액을 돌려놓는다(429와 같은 계산)
@@ -110,7 +115,8 @@ public class TransferService {
 	}
 
 	// 입금 · 반환. 하루 한도가 없어 사용자 줄을 잠그지 않는다
-	public TransferDepositResponse deposit(TransferDepositRequest request) {
+	public TransferDepositResponse deposit(TransferDepositRequest request, String mockFault) {
+		MockFaultService.Fault fault = parseFault(mockFault);
 		TransferDepositRequest.Item item = request.reqList().getFirst();
 		String bankTranId = item.bankTranId();
 		Target target = findTarget(bankTranId, item.fintechUseNum(), "143");
@@ -128,7 +134,7 @@ public class TransferService {
 		if (received == null) {
 			return response(item, target.bankCode(), DUPLICATED);
 		}
-		Result result = callBank("입금이체", bankTranId, target.bankCode(), OpenBankingTransactionType.DEPOSIT,
+		Result result = send(fault, "입금이체", bankTranId, target.bankCode(), OpenBankingTransactionType.DEPOSIT,
 				() -> bankClient.deposit(target.bank(), accountNum, new BankTransactionRequest(bankTranId, amount,
 						item.printContent(), request.wdPrintContent())));
 		return response(item, target.bankCode(), result);
@@ -257,6 +263,30 @@ public class TransferService {
 		}
 	}
 
+	private MockFaultService.Fault parseFault(String mockFault) {
+		return mockFaults == null ? null : mockFaults.parse(mockFault);
+	}
+
+	// 접수한 이체를 은행에 보낸다. 장애 시연이면 접수를 커밋한 뒤인 여기서만 장애를 낸다
+	private Result send(MockFaultService.Fault fault, String kind, String bankTranId, String bankCode,
+			OpenBankingTransactionType type, Supplier<String> call) {
+		if (fault == null) {
+			return callBank(kind, bankTranId, bankCode, type, call);
+		}
+		log.warn("장애 시연 bank_tran_id={} fault={}", bankTranId, fault);
+		switch (fault) {
+			case REJECT -> {
+				return callBank(kind, bankTranId, bankCode, type, () -> "422");
+			}
+			case NO_RESPONSE_BEFORE -> {
+			}
+			case NO_RESPONSE_AFTER -> callBank(kind, bankTranId, bankCode, type, call);
+			case LATE -> mockFaults.callLate(bankTranId, () -> callBank(kind, bankTranId, bankCode, type, call));
+		}
+		mockFaults.delayAnswer();
+		return UNKNOWN;
+	}
+
 	// 은행을 한 번 부르고 결과를 나눠, 확정된 것만 대장에 저장한다
 	private Result callBank(String kind, String bankTranId, String bankCode, OpenBankingTransactionType type,
 			Supplier<String> call) {
@@ -285,6 +315,11 @@ public class TransferService {
 					log.warn("은행이 같은 번호를 다른 내용으로 알고 있다 bank_tran_id={} bank={}", bankTranId, bankCode);
 				}
 				yield IN_PROGRESS;
+			}
+			case NUMBER_CLOSED -> {
+				// 결과조회가 먼저 번호를 닫았다. 돈은 움직이지 않았고 대장도 결과조회가 정한다
+				log.info("닫힌 번호로 은행에 늦게 도착했다 bank_tran_id={} bank={}", bankTranId, bankCode);
+				yield UNKNOWN;
 			}
 			case null, default -> {
 				// 모르는 값을 거절로 보면 이미 움직인 돈을 놓칠 수 있다
