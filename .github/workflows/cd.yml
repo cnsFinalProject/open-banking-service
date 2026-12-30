@@ -1,8 +1,9 @@
-name: Dev ECR CD
+name: Dev ECR & SSM CD
 
 on:
   push:
     branches: [develop]
+  workflow_dispatch:
 
 permissions:
   id-token: write
@@ -15,3 +16,14 @@ jobs:
       service-name: open-banking-service
       environment: dev
       aws-account-id: ${{ vars.AWS_ACCOUNT_ID }}
+
+  ssm-deploy:
+    needs: ecr-push
+    uses: cnsFinalProject/infrastructure/.github/workflows/reusable-mock-ssm-cd.yml@develop
+    with:
+      service-name: open-banking-service
+      environment: dev
+      aws-account-id: ${{ vars.AWS_ACCOUNT_ID }}
+      instance-id: ${{ vars.MOCK_EC2_INSTANCE_ID }}
+      image-uri: ${{ needs.ecr-push.outputs.image-uri }}
+      image-digest: ${{ needs.ecr-push.outputs.image-digest }}
